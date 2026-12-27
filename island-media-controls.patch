@@ -1,0 +1,3974 @@
+--- island-media-controls.wh.cpp
++++ island-media-controls.wh.cpp
+@@ -1,6 +1,6 @@
+ // ==WindhawkMod==
+-// @id              island-media-controls
+-// @name            Island Media Controls
++// @id              island-media-controls-fork
++// @name            Island Media Controls (Fork)
+ // @description     Dynamic island-like media controls for the Windows 11 taskbar.
+ // @version         1.0.50
+ // @author          usho
+@@ -8,18 +8,28 @@
+ // @license         MIT
+ // @include         explorer.exe
+ // @architecture    x86-64
+-// @compilerOptions -lole32 -loleaut32 -lruntimeobject -lwindowsapp -luuid -luser32 -lgdi32 -lmsimg32 -lshlwapi -lwindowscodecs -ldwmapi -ld3d11 -ld2d1 -ldcomp -lcomctl32 -lshell32 -ladvapi32
++// @compilerOptions -lole32 -loleaut32 -lruntimeobject -lwindowsapp -luuid -luser32 -lgdi32 -lmsimg32 -lshlwapi -lwindowscodecs -ldwmapi -ld3d11 -ld2d1 -ldcomp -lcomctl32 -lshell32 -ladvapi32 -lwinhttp
+ // ==/WindhawkMod==
+ 
+ // ==WindhawkModReadme==
+ /*
+-# Island Media Controls
++# Island Media Controls (Fork)
++
++**This is an unofficial fork** of [Island Media Controls](https://windhawk.net/mods/island-media-controls) by usho, added following features:
++* Can be moved to the right side of system icons and auto reserve taskbar space so task icons won't be covered.
++* Support lyric display in both island and expanded player. Open the full lyrics with the lyrics button in the expanded player.
++* Support text auto scrolling for long song titles, artist names and lyric lines, as a continuous loop or back and forth.
++* Make island corner radius adjustable.
++* Add real-time audio bars in the island.
++* Colored island background and show track progress as island fill.
++
++---
+ 
+ ## What's new in 1.0.50
+ 
+ - **Block sources** from the right-click menu without interrupting playback.
+ - **Choose separate materials** for the taskbar island and expanded player. Adjust Acrylic blur and customize playback glow and pointer lighting.
+-- **Scroll long titles** with fading edges, or click the artwork to bring the playing app forward.
++- **Scroll long text** with fading edges, or click the artwork to bring the playing app forward.
+ - **Play and pause** now respond more consistently to rapid clicks and delayed playback updates.
+ 
+ **Getting started** · Play, pause, skip tracks and seek from the Windows 11 taskbar. **Click the island** to open playback controls. **Right-click** to choose which apps appear.
+@@ -36,7 +46,7 @@
+ | [Compact](https://raw.githubusercontent.com/usho-lear/island-media-controls/main/previews/layoutpreview/hq-0.10.234/liquid-glass-compact-light.gif) | Track details and a seek bar in a smaller player |
+ | [Side expansion](https://raw.githubusercontent.com/usho-lear/island-media-controls/main/previews/layoutpreview/hq-0.10.234/liquid-glass-sideexpansion-dark.gif) | Quick controls that slide out along the taskbar |
+ 
+-For artwork alone in Side expansion, turn off **Show track information in Side expansion**. For titles that don't fit, turn on **Scroll long titles**.
++For artwork alone in Side expansion, turn off **Show track information in Side expansion**. For titles that don't fit, turn on **Scroll long text**.
+ 
+ ## Compare materials
+ 
+@@ -80,7 +90,7 @@
+     - "fullsize": "Fullsize"
+     - "compact": "Compact"
+     - "side_expand": "Side expansion mode"
+-  - Position: "tray_left"
++  - Position: "taskbar_after_start"
+     $name: Taskbar placement
+     $description: On vertical taskbars, left/right mean top/bottom and before/after clock follow the tray layout. Changes apply automatically.
+     $options:
+@@ -89,15 +99,40 @@
+     - "tray_before_clock": "Tray - left of clock"
+     - "tray_after_clock": "Tray - right of clock"
+     - "taskbar_left_edge": "Taskbar - left overlay"
++    - "taskbar_after_start": "Taskbar - after Start button overlay"
+     - "taskbar_center_edge": "Taskbar - center overlay"
+     - "taskbar_right_edge": "Taskbar - right overlay"
++  - Monitor: 0
++    $name: Monitor
++    $description: >-
++      0 = the primary monitor. 1, 2, 3... = a specific monitor, numbered in
++      Windows' monitor enumeration order. Other monitors need "Show my taskbar
++      on all displays" turned on. If the monitor or its taskbar isn't found,
++      the island falls back to the primary taskbar.
++    #! $min: 0
++    #! $max: 16
++  - ReserveStartSpace: true
++    $name: Reserve taskbar space after Start button
++    $description: >-
++      With "Taskbar - after Start button overlay", make the taskbar keep room
++      for the island so crowded app icons shrink or overflow instead of going
++      behind it. Only kicks in when app icons would reach the island, so
++      centered icons stay centered otherwise.
++    #! $showIf: {Main.Position: taskbar_after_start}
+   - SideShowTrackInfo: true
+     $name: Show track information in Side expansion
+     $description: Turn off for artwork alone. Vertical side expansion always uses a disc.
+     #! $showIf: {Main.DisplayMode: side_expand}
+-  - ScrollLongTitles: false
+-    $name: Scroll long titles
+-    $description: Scroll overflowing track titles back and forth on the island and in the expanded player.
++  - ScrollLongTitles: true
++    $name: Scroll long text
++    $description: Scroll overflowing titles on the island and in the expanded player, and overflowing artist names and lyric lines on the island. Turn off to cut long text off instead.
++  - ScrollType: "loop"
++    $name: Scrolling type
++    $description: Lyric lines always move across once, in time with the song.
++    $options:
++    - "loop": "Continuous loop"
++    - "ping_pong": "Back and forth"
++    #! $showIf: {Main.ScrollLongTitles: true}
+   - Material: "liquid_glass"
+     $name: Island material
+     $description: The taskbar island and source menu share a surface. Side controls use the same theme with contrast adjustments.
+@@ -131,7 +166,7 @@
+     #! $format: slider
+   - CompactAcrylicOpacity: 20
+     $name: Blur strength (%)
+-    $description: At 0% the surface is clear. Increase blur to obscure details behind the island and the source menu.
++    $description: At 0% the surface is clear. Increase blur to obscure details behind the island and the source menu. Above 0% it can turn the taskbar background of Windows 11 Taskbar Styler black.
+     #! $showIf: {Main.Material: acrylic}
+     #! $min: 0
+     #! $max: 100
+@@ -150,21 +185,21 @@
+     #! $min: 0
+     #! $max: 100
+     #! $format: slider
+-  - CompactBlur: true
++  - CompactBlur: false
+     $name: Background blur
+-    $description: Blur the backdrop of the island and the source menu for this material.
++    $description: Show the blurred desktop behind the taskbar through the island and the source menu. Can turn the taskbar background of Windows 11 Taskbar Styler black.
+     #! $showIf: {Main.Material: transparent}
+-  - CompactBorderlessBlur: true
++  - CompactBorderlessBlur: false
+     $name: Background blur
+-    $description: Blur the backdrop of the island and the source menu for this material.
++    $description: Show the blurred desktop behind the taskbar through the island and the source menu. Can turn the taskbar background of Windows 11 Taskbar Styler black.
+     #! $showIf: {Main.Material: transparent_borderless}
+-  - CompactMicaBlur: true
++  - CompactMicaBlur: false
+     $name: Background blur
+-    $description: Blur the backdrop of the island and the source menu for this material.
++    $description: Show the blurred desktop behind the taskbar through the island and the source menu. Can turn the taskbar background of Windows 11 Taskbar Styler black.
+     #! $showIf: {Main.Material: mica_like}
+-  - CompactLiquidBlur: true
++  - CompactLiquidBlur: false
+     $name: Background blur
+-    $description: Blur the backdrop of the island and the source menu for this material.
++    $description: Show the blurred desktop behind the taskbar through the island and the source menu. Can turn the taskbar background of Windows 11 Taskbar Styler black.
+     #! $showIf: {Main.Material: liquid_glass}
+   - CompactIslandTint: false
+     $name: Album color tint
+@@ -192,6 +227,13 @@
+     - "liquid_glass": "Liquid Glass"
+     - "transparent": "Transparent"
+     - "transparent_borderless": "Transparent borderless"
++  - PlayerBlurMethod: "screen_capture"
++    $name: Player blur method
++    $description: How the expanded player blurs what's behind it. Applies to Acrylic glass, Liquid Glass and the transparent finishes. Windows blur is live and never captures the screen to draw it, and the player stays visible to screenshots and recordings. It drops Liquid Glass's edge distortion.
++    $options:
++    - "screen_capture": "Screen capture"
++    - "windows_blur": "Windows blur"
++    #! $showIf: {Main.DisplayMode: [fullsize, compact]}
+   - PopupButtonStyle: "solid_material"
+     $name: Expanded player button style
+     $options:
+@@ -207,7 +249,7 @@
+     #! $min: 0
+     #! $max: 100
+     #! $format: slider
+-  - PopupBackdropCoverEffect: "dark_only"
++  - PopupBackdropCoverEffect: "on"
+     $name: Expanded player album-color background
+     $description: Add a blurred album-color wash. Transparent finishes skip this effect.
+     $options:
+@@ -235,7 +277,7 @@
+     #! $format: slider
+   $name: Layout and appearance
+ - Behavior:
+-  - PopupExpansionAlignment: "auto"
++  - PopupExpansionAlignment: "center"
+     $name: Expanded player direction
+     $description: Automatic follows taskbar placement. Left/right bias anchors the player to the corresponding edge of the island; centered opens directly toward the desktop. On vertical taskbars, left/right bias means upper/lower bias. Screen edges can limit the final position.
+     $options:
+@@ -251,12 +293,12 @@
+   - ArtworkWindowControl: true
+     $name: Control the source app from artwork
+     $description: Click the cover to bring the playing app forward, minimize the foreground player, or restore a minimized player.
+-  - HideWhenNoMedia: false
++  - HideWhenNoMedia: true
+     $name: Hide when no media
+   - AllowScreenCapture: false
+     $name: Expanded player capturable blurred backdrop
+     $description: Hide the expanded player from screenshots, recordings, and screen sharing when off. When on, blurred materials use a static background sample.
+-    #! $showIf: {Main.DisplayMode: [fullsize, compact]}
++    #! $showIf: {Main.PlayerBlurMethod: screen_capture, Main.DisplayMode: [fullsize, compact]}
+   - FeedbackLighting: true
+     $name: Playback glow
+     $description: Show the breathing light during playback and illuminate playback progress.
+@@ -342,6 +384,11 @@
+     #! $showIf: {Main.DisplayMode: fullsize}
+     #! $min: 430
+     #! $max: 760
++  - IslandCornerRadius: 8
++    $name: Island corner radius
++    $description: "0 = automatic (fully rounded pill). 1-28 px for a custom radius; values above half the island height are capped to it. Also applies to the side expansion controls."
++    #! $min: 0
++    #! $max: 28
+   - ExpandedCornerRadius: 24
+     $name: Expanded player corner radius
+     $description: "Accepted range: 1-80 px. Scales the shared G2 continuous corner profile for the expanded surface, artwork, controls, highlights, and independent blurred backdrop."
+@@ -378,10 +425,78 @@
+     $name: Blocked media sources
+     $description: "Enter Windows media app IDs separated by semicolons. Remove these IDs here to allow them. The right-click menu manages a separate list. If the island is hidden, turn off Hide when no media to access the menu."
+   $name: Advanced settings
++- AlbumColors:
++  - IslandTint: 80
++    $name: Album-color island background (%)
++    $description: >-
++      Tints the island with the main colour of the album cover, darkened in
++      dark mode and lightened in light mode so the text stays readable. 0 = off;
++      try 50-70. Changes colour smoothly with each track.
++    #! $min: 0
++    #! $max: 100
++    #! $format: slider
++  - ProgressFill: true
++    $name: Show track progress as island fill
++    $description: >-
++      The island fills from left to right as the track plays, brighter while
++      playing and fainter when paused.
++  $name: Album colors and progress
++- Lyrics:
++  - ShowInIsland: true
++    $name: Show synced lyrics in the island
++    $description: >-
++      Replaces the artist line of the island with the current lyric line while
++      a song plays. Lyrics come from LRCLIB (lrclib.net), a free lyrics
++      database: the title, artist, album and length of the playing track are
++      sent there to look them up. Songs without synced lyrics keep showing the
++      artist.
++  - ShowInPlayer: true
++    $name: Full lyrics in the expanded player
++    $description: >-
++      Adds a lyrics button next to the playback controls of the expanded player
++      (Fullsize only). It shows the whole synced lyrics over a darkened, blurred
++      album cover. Uses the same LRCLIB lookup as the island lyrics.
++  - CacheSize: 500
++    $name: Lyrics cache size (songs)
++    $description: >-
++      How many songs' lyrics lookups are kept on disk, in the mod's storage
++      folder, so they show instantly and aren't looked up again. The least
++      recently used songs are dropped first. Found lyrics are kept up to 90
++      days, "no lyrics" results 3 days. 0 keeps them only in memory until
++      Explorer restarts (the memory cache is also used if the folder can't be
++      written).
++    #! $min: 0
++    #! $max: 10000
++  - OffsetMs: 0
++    $name: Lyrics timing offset (ms)
++    $description: >-
++      -3000 to 3000. Positive = lyrics appear earlier, negative = later. Raise
++      it if lyrics feel late (e.g. Bluetooth headphones need a negative value).
++    #! $showIf: {Lyrics.ShowInIsland: true}
++    #! $min: -3000
++    #! $max: 3000
++  $name: Lyrics
++- Spectrum:
++  - ShowInIsland: true
++    $name: Show audio bars in the island
++    $description: >-
++      Classic animated bars after the track text that follow your speakers'
++      loudness while media plays. The audio is read locally (WASAPI loopback)
++      and never leaves your PC. Hidden on vertical taskbars, with circular side
++      artwork, and while side expansion shows its controls.
++  - BarCount: 6
++    $name: Number of bars
++    $description: 3 to 10. Each bar adds 5 px to the island's track area.
++    #! $min: 3
++    #! $max: 10
++  $name: Audio bars
+ */
+ // ==/WindhawkModSettings==
+ 
+ #include <windows.h>
++#include <winhttp.h>
++#include <mmdeviceapi.h>
++#include <audioclient.h>
+ #include <windowsx.h>
+ #include <dwmapi.h>
+ #include <propsys.h>
+@@ -474,6 +589,7 @@
+ #include <winrt/Windows.UI.Input.h>
+ #include <winrt/Windows.UI.Text.h>
+ #include <winrt/Windows.UI.Xaml.h>
++#include <winrt/Windows.UI.Xaml.Automation.h>
+ #include <winrt/Windows.UI.Xaml.Hosting.h>
+ #include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
+ #include <winrt/Windows.UI.Xaml.Controls.h>
+@@ -494,6 +610,7 @@
+ #include <cstring>
+ #include <cmath>
+ #include <climits>
++#include <limits>
+ #include <condition_variable>
+ #include <deque>
+ #include <mutex>
+@@ -565,6 +682,17 @@
+ 
+ struct Settings {
+     std::wstring position = L"tray_left";
++    int monitor = 0;
++    int islandCornerRadius = 0;  // 0 = automatic
++    bool lyricsInIsland = false;
++    bool lyricsInPlayer = false;
++    int lyricsCacheSize = 500;
++    bool spectrumInIsland = false;
++    int albumTintStrength = 0;  // %, 0 = off
++    bool progressFill = false;
++    int spectrumBarCount = 5;
++    int lyricsOffsetMs = 0;
++    bool reserveStartSpace = true;
+     int compactWidth = 169;
+     bool sideExpand = false;
+     bool sideShowTrackInfo = true;
+@@ -583,9 +711,10 @@
+     std::wstring popupBackdropCoverEffect = L"dark_only";
+     bool compactAlbumBackground = true;
+     int micaUpperBackgroundOpacity = 100;
+-    bool compactAcrylic = true;
++    bool compactAcrylic = false;
+     int compactOpacity = 20;
+-    bool scrollLongTitles = false;
++    bool scrollLongTitles = true;
++    bool scrollLoop = true;  // false = back and forth
+     std::vector<std::wstring> manualBlockedSources;
+     std::vector<std::wstring> blockedMediaSources;
+     int albumWashBottomShade = 100;
+@@ -608,6 +737,7 @@
+     bool classicMorphScaleAnimation = true;
+     std::wstring material = L"liquid_glass";
+     bool allowScreenCapture = false;
++    bool playerWindowsBlur = false;
+ 
+     bool operator==(Settings const&) const = default;
+ };
+@@ -670,6 +800,7 @@
+ struct MediaState {
+     std::wstring title = L"Not Playing";
+     std::wstring artist;
++    std::wstring album;
+     bool hasSession = false;
+     bool isPlaying = false;
+     bool canSeek = false;
+@@ -869,6 +1000,8 @@
+ }
+ 
+ std::atomic<HWND> g_taskbarWnd = nullptr;
++// 0 = primary taskbar, N = taskbar on the Nth monitor (EnumDisplayMonitors order).
++std::atomic<int> g_targetMonitor{0};
+ [[clang::no_destroy]] Grid g_playerGrid = nullptr;
+ // Worker notifications; the envelope itself is advanced only on the UI thread.
+ std::atomic<bool> g_trackGlowRequest = false, g_trackGlowReady = true, g_trackGlowWaiting = false;
+@@ -1443,6 +1576,15 @@
+ // is painted. This avoids mixing circular corners with continuous G2 corners.
+ [[clang::no_destroy]] Border g_popupShellStyle = nullptr;
+ [[clang::no_destroy]] Grid g_popupMorphSourceSurface{nullptr};
++// Player blur method "Windows blur": a host backdrop drawn by DWM inside the
++// player's own window, beneath every other layer.
++[[clang::no_destroy]] Grid g_popupWindowsBlurHost{nullptr};
++[[clang::no_destroy]] composition::SpriteVisual g_popupWindowsBlurVisual{nullptr};
++[[clang::no_destroy]] composition::CompositionPathGeometry g_popupWindowsBlurShape{nullptr};
++std::array<double, 3> g_popupWindowsBlurShapeKey{};
++// Set when this system rejects it. Screen capture takes over until the
++// settings change.
++bool g_popupWindowsBlurFailed = false;
+ [[clang::no_destroy]] std::array<Border,3> g_popupMorphSourceLayers{nullptr,nullptr,nullptr};
+ bool g_popupSharedMorphActive=false;
+ int g_popupOpeningFramesPending=0;
+@@ -1506,13 +1648,37 @@
+ [[clang::no_destroy]] TranslateTransform g_popupXamlArtTranslate = nullptr;
+ [[clang::no_destroy]] Image g_popupXamlArtFade = nullptr;
+ [[clang::no_destroy]] Image g_popupXamlArt = nullptr;
++// Full lyrics in the expanded player: a darkened, blurred copy of the cover and
++// the line list sit above the artwork; a small button toggles them.
++[[clang::no_destroy]] Image g_popupLyricsCover = nullptr;
++[[clang::no_destroy]] controls::Canvas g_popupLyricsHost = nullptr;
++[[clang::no_destroy]] StackPanel g_popupLyricsPanel = nullptr;
++[[clang::no_destroy]] TranslateTransform g_popupLyricsScroll = nullptr;
++[[clang::no_destroy]] ScaleTransform g_popupLyricsScale = nullptr;
++[[clang::no_destroy]] Border g_popupLyricsButton = nullptr;
++bool g_popupLyricsViewOn = false;  // the user's choice, remembered across sessions
++bool g_popupLyricsButtonHover = false;
++bool g_popupLyricsButtonPressed = false;
++bool g_popupLyricsCentersValid = false;
++void TogglePopupLyricsView();
++void ScrollPopupLyrics(double wheelDelta);
++void StylePopupLyricsButton();
++void LayoutPopupLyrics(double artWidth, double artHeight, double finalWidth, double finalHeight);
++void PositionPopupLyricsButton(double right, double centerY, double opacity);
++void ResetPopupLyricsState();
++mediax::ImageSource MakePopupLyricsCoverSource(PreparedBitmap const& art);
+ [[clang::no_destroy]] controls::Canvas g_popupXamlPlaybackContent = nullptr;
+ [[clang::no_destroy]] ScaleTransform g_popupXamlPlaybackContentScale = nullptr;
++// Playback details the scrollers need; defined after the lyrics code.
++bool ScrollingTextPlaying();
++bool ScrollingTextVisible(bool compact);
++double CompactLyricScrollFraction(TextBlock const& text);
+ // The real glyphs in the central slot always use a solid brush. Sample just
+ // the two overhanging strips after shaping, so font fallback and bidi runs
+ // cannot restart a gradient in the middle of a title.
+ struct TitleScroller {
+     TextBlock line{nullptr};
++    TextBlock copy{nullptr};  // continuous loop only: trails the line
+     FrameworkElement viewport{nullptr};
+     Grid stationaryRow{nullptr}, core{nullptr};
+     StackPanel strip{nullptr};
+@@ -1522,8 +1688,11 @@
+     mediax::CompositionTarget::Rendering_revoker rendering;
+     FrameworkElement::SizeChanged_revoker lineChanged, viewportChanged;
+     std::chrono::steady_clock::time_point start;
+-    bool previewAtRest=false;
++    std::chrono::steady_clock::time_point lastFrame;
++    bool previewAtRest=false;   // the island; the expanded player leaves it off
++    bool followsLyrics=false;   // pan with the song while showing a lyric line
+     double width=0, distance=0, previous=-1;
++    double cycle=0, position=0;
+ 
+     void CreateEdges(float em, float h) {
+         auto source=hosting::ElementCompositionPreview::GetElementVisual(strip);
+@@ -1554,9 +1723,58 @@
+         edges=group;
+     }
+ 
++    // Continuous loop: a gap and a second copy of the text trail the line, and
++    // the copy arrives exactly where the line began, so wrapping is seamless.
++    // A lyric line pans across once instead. While paused, the text glides back
++    // to its start and frames stop until Resume().
++    void TickLoop(double lyricFraction) {
++        constexpr double kSpeedDipPerSec=30.;
++        constexpr double kSlideInSec=.45;  // let a track change slide in first
++        auto now=std::chrono::steady_clock::now();
++        double dt=std::clamp(std::chrono::duration<double>(now-lastFrame).count(),0.,.05);
++        lastFrame=now;
++        double ease=1.-std::exp(-dt*6.);
++        bool visible=ScrollingTextVisible(previewAtRest);
++        bool playing=visible && ScrollingTextPlaying();
++        if (!visible) {
++            position=0;
++        } else if (playing && lyricFraction<0) {
++            if (std::chrono::duration<double>(now-start).count()>=kSlideInSec)
++                position=std::fmod(position+kSpeedDipPerSec*dt,cycle);
++        } else {
++            // Paused: go on to the copy instead if that is closer.
++            double target=playing ? distance*lyricFraction
++                : lyricFraction<0 && position>cycle*.5 ? cycle : 0.;
++            position+=(target-position)*ease;
++            if (std::abs(target-position)<.3) position=playing ? target : 0.;
++        }
++        slide.X(-position);
++        if (copy) {
++            if (copy.Foreground()!=line.Foreground()) copy.Foreground(line.Foreground());
++            if (copy.Opacity()!=line.Opacity()) copy.Opacity(line.Opacity());
++        }
++        if (edges) edges.Opacity(playing ? 1.f : .82f);
++        if (!playing && position==0) rendering.revoke();
++    }
++
++    void StartFrames() {
++        lastFrame=std::chrono::steady_clock::now();
++        rendering=mediax::CompositionTarget::Rendering(winrt::auto_revoke,
++            [this](auto const&,auto const&) noexcept { Tick(); });
++    }
++
++    void Resume() noexcept {
++        try {
++            if (!line || rendering || distance<=1) return;
++            if (ScrollingTextVisible(previewAtRest) && ScrollingTextPlaying()) StartFrames();
++        } catch (...) {}
++    }
++
+     void Tick() noexcept {
+         try {
+             if (!line || !slide || !viewport) return;
++            double lyricFraction=followsLyrics ? CompactLyricScrollFraction(line) : -1.;
++            if (copy || lyricFraction>=0) { TickLoop(lyricFraction); return; }
+             double travel=std::max(.6,distance/32.);
+             double half=travel+1.5;
+             double elapsed=std::chrono::duration<double>(
+@@ -1585,13 +1803,27 @@
+                 edges=nullptr;
+             }
+             slide.X(0);
++            position=0;
+             width=stationaryRow.ActualWidth();
+             double h=stationaryRow.ActualHeight();
+             double em=line.FontSize();
+             strip.Margin({-em,0,-em,0});
+             moving.Margin({em,0,0,0});
+             distance=line.ActualWidth()-width;
+-            if (width<=1 || h<=0 || distance<=1) { core.Clip(nullptr); return; }
++            if (width<=1 || h<=0 || distance<=1) {
++                core.Clip(nullptr);
++                if (copy) copy.Visibility(Visibility::Collapsed);
++                return;
++            }
++            if (copy) {
++                copy.Text(line.Text());
++                copy.FontSize(em);
++                copy.Height(line.Height());
++                copy.VerticalAlignment(line.VerticalAlignment());
++                copy.Margin({em*3.,0,0,0});
++                copy.Visibility(Visibility::Visible);
++                cycle=line.ActualWidth()+em*3.;
++            }
+             mediax::RectangleGeometry bounds;
+             bounds.Rect({0,0,float(width),float(h)});
+             core.Clip(bounds);
+@@ -1599,8 +1831,7 @@
+             catch (...) { Wh_Log(L"Title edge sampling unavailable"); }
+             previous=-1;
+             start=std::chrono::steady_clock::now();
+-            rendering=mediax::CompositionTarget::Rendering(winrt::auto_revoke,
+-                [this](auto const&,auto const&) noexcept { Tick(); });
++            StartFrames();
+         } catch (...) { Wh_Log(L"Title scrolling failed"); }
+     }
+ 
+@@ -1618,7 +1849,22 @@
+         // natural line width, independent of the viewport and track slide.
+         moving = Border();
+         moving.RenderTransform(slide);
+-        moving.Child(title);
++        if (g_settings.scrollLoop) {
++            copy = TextBlock();
++            copy.UseLayoutRounding(title.UseLayoutRounding());
++            copy.FontFamily(title.FontFamily());
++            copy.FontWeight(title.FontWeight());
++            copy.Foreground(title.Foreground());
++            copy.IsHitTestVisible(false);
++            copy.Visibility(Visibility::Collapsed);
++            StackPanel pair;
++            pair.Orientation(controls::Orientation::Horizontal);
++            pair.Children().Append(title);
++            pair.Children().Append(copy);
++            moving.Child(pair);
++        } else {
++            moving.Child(title);
++        }
+         strip.Children().Append(moving);
+         core.Children().Append(strip);
+         stationaryRow.Children().Append(core);
+@@ -1628,7 +1874,7 @@
+         return stationaryRow;
+     }
+ };
+-[[clang::no_destroy]] std::optional<TitleScroller> g_popupScroll, g_compactScroll;
++[[clang::no_destroy]] std::optional<TitleScroller> g_popupScroll, g_compactScroll, g_compactArtistScroll;
+ [[clang::no_destroy]] FrameworkElement g_popupXamlTitleHost = nullptr;
+ [[clang::no_destroy]] FrameworkElement g_popupXamlArtistHost = nullptr;
+ [[clang::no_destroy]] FrameworkElement g_popupXamlOutgoingTitleHost = nullptr;
+@@ -1654,6 +1900,9 @@
+ bool g_popupTitleTransitionActive = false;
+ bool g_compactTitleTransitionActive = false;
+ bool g_compactArtistTransitionActive = false;
++// Whether the running compact transition also crossfades the artwork. Text-only
++// changes (e.g. a new lyric line) must leave the cover alone.
++bool g_compactArtTransitionActive = false;
+ int g_popupTextTransitionDirection = 1;
+ int g_pendingMediaNavigationDirection = 0;
+ std::chrono::steady_clock::time_point g_pendingMediaNavigationTime{};
+@@ -1724,6 +1973,9 @@
+ uint64_t g_popupAccentThumbnailHash = UINT64_MAX;
+ bool g_popupAccentColorValid = false;
+ winrt::Windows::UI::Color g_popupAccentColor{0xFF, 0x4F, 0x7D, 0xE8};
++// While set, PopupAccentColor() returns this instead: lets other UI derive the
++// progress bar's colours from a specific album accent.
++std::optional<winrt::Windows::UI::Color> g_accentOverride;
+ bool g_popupDisplayedAccentColorValid = false;
+ winrt::Windows::UI::Color g_popupDisplayedAccentColor{0xFF, 0x4F, 0x7D, 0xE8};
+ winrt::Windows::UI::Color g_popupAccentTransitionFrom{0xFF, 0x4F, 0x7D, 0xE8};
+@@ -1824,6 +2076,27 @@
+ RECT g_lastPopupWindowRect{LONG_MIN, LONG_MIN, LONG_MIN, LONG_MIN};
+ 
+ [[clang::no_destroy]] TextBlock g_compactTitleText = nullptr;
++// Audio bars in the island (column after the track text).
++[[clang::no_destroy]] controls::Canvas g_spectrumHost = nullptr;
++[[clang::no_destroy]] FrameworkElement g_spectrumDetails = nullptr;
++std::atomic<int> g_spectrumNavDirection{0};   // last skip direction, for the ripple
++std::atomic<int64_t> g_spectrumNavTimeMs{0};
++constexpr double kSpectrumBarWidth = 3.0;
++constexpr double kSpectrumBarGap = 2.0;
++constexpr double kSpectrumMarginLeft = 4.0;
++constexpr double kSpectrumMarginRight = 2.0;
++int SpectrumBarCountSetting() {
++    return std::clamp(g_settings.spectrumBarCount, 3, 10);
++}
++double SpectrumBarsWidth() {
++    int count = SpectrumBarCountSetting();
++    return count * kSpectrumBarWidth + (count - 1) * kSpectrumBarGap;
++}
++// Width the bars take in the island, margins included.
++double SpectrumColumnWidth() {
++    return SpectrumBarsWidth() + kSpectrumMarginLeft + kSpectrumMarginRight;
++}
++void BuildSpectrumBars();
+ [[clang::no_destroy]] TextBlock g_compactArtistText = nullptr;
+ [[clang::no_destroy]] FrameworkElement g_compactTextHost = nullptr;
+ [[clang::no_destroy]] TextBlock g_compactOutgoingTitleText = nullptr;
+@@ -2102,6 +2375,16 @@
+ void CancelSideTrackFade();
+ void TickSideTrackFade(double dt);
+ [[clang::no_destroy]] ProgressBar g_compactProgress = nullptr;
++// Album-colour tint and progress fill behind the island's content, clipped to
++// its rounded shape.
++[[clang::no_destroy]] Grid g_albumFillClip = nullptr;
++[[clang::no_destroy]] Border g_albumTintLayer = nullptr;
++[[clang::no_destroy]] SolidColorBrush g_albumTintBrush = nullptr;
++[[clang::no_destroy]] Border g_albumProgressFill = nullptr;
++[[clang::no_destroy]] SolidColorBrush g_albumProgressBrush = nullptr;
++[[clang::no_destroy]] ScaleTransform g_albumProgressScale = nullptr;
++void UpdateAlbumFill();
++void ResetAlbumFill();
+ winrt::event_token g_compactTextRenderingToken{};
+ bool g_compactTextRenderingHooked = false;
+ double g_compactTextProgress = 1.0;
+@@ -2121,6 +2404,8 @@
+ 
+ void* CTaskBand_ITaskListWndSite_vftable = nullptr;
+ CTaskBand_GetTaskbarHost_t CTaskBand_GetTaskbarHost_Original = nullptr;
++void* CSecondaryTaskBand_ITaskListWndSite_vftable = nullptr;
++CTaskBand_GetTaskbarHost_t CSecondaryTaskBand_GetTaskbarHost_Original = nullptr;
+ TaskbarHost_FrameHeight_t TaskbarHost_FrameHeight_Original = nullptr;
+ Std_Ref_Decref_t Std_Ref_Decref_Original = nullptr;
+ TrayUI_StartTaskbar_t TrayUI_StartTaskbar_Original = nullptr;
+@@ -2378,6 +2663,9 @@
+ bool PlayerClearAcrylic() {
+     return PlayerMaterial()==L"acrylic" && g_settings.acrylicBlurStrength==0;
+ }
++bool PlayerWindowsBlur() {
++    return g_settings.playerWindowsBlur && !g_popupWindowsBlurFailed;
++}
+ bool PlayerNeedsBackdropContrast() {
+     return PlayerTransparent() || PlayerMaterial()==L"acrylic";
+ }
+@@ -2615,6 +2903,13 @@
+     // Keep the glass tint translucent at full strength.
+     if (g_settings.compactAcrylic && !acrylic && !transparent && g_settings.material!=L"solid_material")
+         color.A=BYTE(std::lround(color.A*.68));
++    // Theme refreshes run for every new album. Keep a surface that would come
++    // out identical, so the taskbar's host backdrop isn't enabled again.
++    wchar_t key[160];
++    swprintf_s(key,L"%p %d %.3f %02X%02X%02X%02X %.2f %d %d",static_cast<void*>(window),
++        int(acrylic),opacity,color.A,color.R,color.G,color.B,float(background.CornerRadius().TopLeft),
++        int(IsDarkModeApprox()),g_settings.compactOpacity);
++    if (auto current=Preview::GetElementChildVisual(background); current && current.Comment()==key) return;
+     Preview::SetElementChildVisual(background,nullptr);
+     if (window && opacity>0 && color.A<255 && (acrylic || g_settings.compactAcrylic)) {
+         try {
+@@ -2622,6 +2917,7 @@
+             auto compositor=visual.Compositor();
+             auto layers=compositor.CreateContainerVisual();
+             layers.RelativeSizeAdjustment({1,1});
++            layers.Comment(key);
+             // Fade the entire backdrop, including the light-mode local blur.
+             layers.Opacity(float(opacity));
+             bool light = !IsDarkModeApprox();
+@@ -3516,6 +3812,18 @@
+ Settings ReadSettings() {
+     Settings settings;
+     settings.position = GetStringSetting(L"Main.Position", L"tray_left");
++    settings.monitor = Clamp(Wh_GetIntSetting(L"Main.Monitor"), 0, 16);
++    settings.reserveStartSpace = Wh_GetIntSetting(L"Main.ReserveStartSpace") != 0;
++    settings.islandCornerRadius = Clamp(Wh_GetIntSetting(L"Advanced.IslandCornerRadius"), 0, 28);
++    settings.lyricsInIsland = Wh_GetIntSetting(L"Lyrics.ShowInIsland") != 0;
++    settings.lyricsInPlayer = Wh_GetIntSetting(L"Lyrics.ShowInPlayer") != 0;
++    settings.lyricsCacheSize = Clamp(Wh_GetIntSetting(L"Lyrics.CacheSize"), 0, 10000);
++    settings.spectrumInIsland = Wh_GetIntSetting(L"Spectrum.ShowInIsland") != 0;
++    settings.albumTintStrength = Clamp(Wh_GetIntSetting(L"AlbumColors.IslandTint"), 0, 100);
++    settings.progressFill = Wh_GetIntSetting(L"AlbumColors.ProgressFill") != 0;
++    settings.spectrumBarCount = Clamp(Wh_GetIntSetting(L"Spectrum.BarCount"), 3, 10);
++    settings.lyricsOffsetMs = Clamp(Wh_GetIntSetting(L"Lyrics.OffsetMs"), -3000, 3000);
++    g_targetMonitor = settings.monitor;
+     settings.compactWidth = Clamp(GetGroupedIntSetting(L"Main.CompactWidth"), 96, 320);
+ 
+     ApplyDisplayModeSetting(&settings);
+@@ -3555,6 +3863,7 @@
+     settings.albumWashBottomShade = Clamp(GetGroupedIntSetting(L"Main.AlbumWashBottomShade"),0,100);
+     settings.acrylicBlurStrength = Clamp(GetGroupedIntSetting(L"Main.AcrylicBlurStrength"), 0, 100);
+     settings.scrollLongTitles = GetGroupedIntSetting(L"Main.ScrollLongTitles") != 0;
++    settings.scrollLoop = GetStringSetting(L"Main.ScrollType", L"loop") != L"ping_pong";
+     settings.manualBlockedSources = ParseSources(
+         GetStringSetting(L"Advanced.BlockedMediaSources", L""), L';');
+     settings.blockedMediaSources = CombinedSources(settings.manualBlockedSources, ReadMenuSources());
+@@ -3625,10 +3934,12 @@
+     }
+     settings.allowScreenCapture =
+         GetGroupedIntSetting(L"Main.AllowScreenCapture") != 0;
++    settings.playerWindowsBlur =
++        GetStringSetting(L"Main.PlayerBlurMethod", L"screen_capture") == L"windows_blur";
+     return settings;
+ }
+ 
+-HWND FindCurrentProcessTaskbarWnd() {
++HWND FindPrimaryTaskbarWnd() {
+     HWND result = nullptr;
+     EnumWindows([](HWND hwnd, LPARAM param) -> BOOL {
+         DWORD pid = 0;
+@@ -3645,6 +3956,56 @@
+     return result;
+ }
+ 
++HMONITOR GetMonitorByIndex(int index) {
++    struct Search { int remaining; HMONITOR found; } search{index, nullptr};
++    EnumDisplayMonitors(nullptr, nullptr,
++        [](HMONITOR monitor, HDC, LPRECT, LPARAM param) -> BOOL {
++            auto* search = reinterpret_cast<Search*>(param);
++            if (--search->remaining == 0) {
++                search->found = monitor;
++                return FALSE;
++            }
++            return TRUE;
++        }, reinterpret_cast<LPARAM>(&search));
++    return search.found;
++}
++
++// The taskbar the island attaches to: the one on the configured monitor, or
++// the primary taskbar when the setting is 0 or that monitor has no taskbar.
++HWND FindCurrentProcessTaskbarWnd() {
++    HWND primary = FindPrimaryTaskbarWnd();
++    int monitorIndex = g_targetMonitor.load();
++    if (monitorIndex <= 0) {
++        return primary;
++    }
++    HMONITOR monitor = GetMonitorByIndex(monitorIndex);
++    if (!monitor) {
++        return primary;
++    }
++    if (primary && MonitorFromWindow(primary, MONITOR_DEFAULTTONEAREST) == monitor) {
++        return primary;
++    }
++    struct Search { HMONITOR monitor; DWORD thread; HWND found; } search{
++        monitor, primary ? GetWindowThreadProcessId(primary, nullptr) : 0, nullptr};
++    EnumWindows([](HWND hwnd, LPARAM param) -> BOOL {
++        auto* search = reinterpret_cast<Search*>(param);
++        DWORD pid = 0;
++        wchar_t className[64]{};
++        DWORD thread = GetWindowThreadProcessId(hwnd, &pid);
++        if (thread && pid == GetCurrentProcessId() &&
++            // The island's UI code runs on the primary taskbar's thread.
++            (!search->thread || thread == search->thread) &&
++            GetClassNameW(hwnd, className, ARRAYSIZE(className)) &&
++            _wcsicmp(className, L"Shell_SecondaryTrayWnd") == 0 &&
++            MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) == search->monitor) {
++            search->found = hwnd;
++            return FALSE;
++        }
++        return TRUE;
++    }, reinterpret_cast<LPARAM>(&search));
++    return search.found ? search.found : primary;
++}
++
+ bool RunFromWindowThread(HWND hwnd,
+                          WindowThreadProc proc,
+                          void* param,
+@@ -3737,7 +4098,16 @@
+ }
+ 
+ xaml::XamlRoot GetTaskbarXamlRoot(HWND taskbarWnd) {
+-    HWND taskSwWnd = reinterpret_cast<HWND>(GetPropW(taskbarWnd, L"TaskbandHWND"));
++    wchar_t taskbarClass[64]{};
++    GetClassNameW(taskbarWnd, taskbarClass, ARRAYSIZE(taskbarClass));
++    bool secondary = _wcsicmp(taskbarClass, L"Shell_SecondaryTrayWnd") == 0;
++    if (secondary && (!CSecondaryTaskBand_ITaskListWndSite_vftable ||
++                      !CSecondaryTaskBand_GetTaskbarHost_Original)) {
++        return nullptr;
++    }
++    HWND taskSwWnd = secondary
++        ? FindWindowExW(taskbarWnd, nullptr, L"WorkerW", nullptr)
++        : reinterpret_cast<HWND>(GetPropW(taskbarWnd, L"TaskbandHWND"));
+     if (!taskSwWnd) {
+         return nullptr;
+     }
+@@ -3746,9 +4116,11 @@
+     if (!taskBand) {
+         return nullptr;
+     }
++    void* siteVftable = secondary ? CSecondaryTaskBand_ITaskListWndSite_vftable
++                                  : CTaskBand_ITaskListWndSite_vftable;
+     void* taskBandForSite = taskBand;
+     for (int i = 0; i < 20; ++i) {
+-        if (*reinterpret_cast<void**>(taskBandForSite) == CTaskBand_ITaskListWndSite_vftable) {
++        if (*reinterpret_cast<void**>(taskBandForSite) == siteVftable) {
+             break;
+         }
+         taskBandForSite = reinterpret_cast<void**>(taskBandForSite) + 1;
+@@ -3758,7 +4130,11 @@
+     }
+ 
+     void* taskbarHostSharedPtr[2]{};
+-    CTaskBand_GetTaskbarHost_Original(taskBandForSite, taskbarHostSharedPtr);
++    if (secondary) {
++        CSecondaryTaskBand_GetTaskbarHost_Original(taskBandForSite, taskbarHostSharedPtr);
++    } else {
++        CTaskBand_GetTaskbarHost_Original(taskBandForSite, taskbarHostSharedPtr);
++    }
+     auto releaseTaskbarHost = [&] {
+         if (taskbarHostSharedPtr[1] && Std_Ref_Decref_Original) {
+             Std_Ref_Decref_Original(taskbarHostSharedPtr[1]);
+@@ -4375,6 +4751,7 @@
+             state.title = props.Title().empty() ? L"Unknown title" : std::wstring(props.Title());
+             state.artist = props.Artist().empty() ? std::wstring(props.AlbumArtist())
+                                                   : std::wstring(props.Artist());
++            state.album = std::wstring(props.AlbumTitle());
+             // Notify before opening/decoding a possibly slow provider thumbnail.
+             // External player changes get the same immediate fade as our buttons.
+             bool changedArtworkItem = false;
+@@ -6589,6 +6966,7 @@
+ }
+ 
+ winrt::Windows::UI::Color PopupAccentColor() {
++    if (g_accentOverride) return *g_accentOverride;
+     return g_popupDisplayedAccentColorValid ? g_popupDisplayedAccentColor
+                                             : PopupTargetAccentColor();
+ }
+@@ -7783,6 +8161,11 @@
+     return (PlayerMaterial()==L"acrylic" && !PlayerClearAcrylic()) || PlayerLiquid() || PlayerTransparent();
+ }
+ 
++// The separate overlay window only exists to show captured pixels.
++bool UsePopupCaptureOverlay() {
++    return UseOverlayPopupBackdropMaterial() && !PlayerWindowsBlur();
++}
++
+ double PopupBackdropOverlayOpacity() {
+     if (PlayerClearAcrylic()) return 0.;
+     // Transparent modes use the same native blur opacity as Acrylic. Their
+@@ -7942,6 +8325,9 @@
+     if (!g_trackGlowWaiting.load()) BeginTrackGlowTransition();
+     direction = direction < 0 ? -1 : (direction > 0 ? 1 : 0);
+     g_discNavigationMailbox.store(direction,std::memory_order_release);
++    g_spectrumNavDirection.store(direction);
++    g_spectrumNavTimeMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(
++        std::chrono::steady_clock::now().time_since_epoch()).count());
+     auto now = std::chrono::steady_clock::now();
+     std::wstring originKey = SnapshotMediaIdentityKey();
+     std::lock_guard lock(g_mediaNavigationMutex);
+@@ -8559,7 +8945,9 @@
+     if (g_settings.popupExpansionAlignment == L"right") return true;
+     // Popup alignment is independent of inline side-transport direction.
+     // The far-left tray slot anchors the popup at its left edge.
+-    if (g_settings.position == L"taskbar_left_edge" || g_settings.position == L"tray_left") {
++    if (g_settings.position == L"taskbar_left_edge" ||
++        g_settings.position == L"taskbar_after_start" ||
++        g_settings.position == L"tray_left") {
+         return true;
+     }
+     if (g_settings.position == L"tray_right" ||
+@@ -10816,6 +11204,9 @@
+     g_popupXamlBackdrop = nullptr;
+     g_popupShellStyle = nullptr;
+     g_popupMorphSourceSurface=nullptr;
++    g_popupWindowsBlurShape=nullptr;
++    g_popupWindowsBlurVisual=nullptr;
++    g_popupWindowsBlurHost=nullptr;
+     g_popupMorphFillBlend=nullptr;
+     for (auto& layer:g_popupMorphSourceLayers) layer=nullptr;
+     for (auto& path : g_popupShellPaths) path = nullptr;
+@@ -10842,6 +11233,7 @@
+     g_popupXamlPanelTranslate = nullptr;
+     g_popupArtworkTaps = {};
+     g_popupXamlArtFrame = nullptr;
++    ResetPopupLyricsState();
+     g_popupXamlArtOuterRim = nullptr;
+     g_popupXamlArtScale = nullptr;
+     g_popupXamlArtTranslate = nullptr;
+@@ -12076,6 +12468,10 @@
+     });
+ }
+ 
++struct PopupMorphRect;
++void CreatePopupWindowsBlur(HWND hwnd, controls::Canvas const& canvas);
++void SyncPopupWindowsBlur(PopupMorphRect const& rect, double radius, double opacity);
++
+ bool InitializePopupXamlHost(HWND hwnd) {
+     try {
+         g_popupXamlSource = hosting::DesktopWindowXamlSource();
+@@ -12178,6 +12574,7 @@
+             layer=Border();layer.IsHitTestVisible(false);layer.UseLayoutRounding(false);
+             g_popupMorphSourceSurface.Children().Append(layer);
+         }
++        CreatePopupWindowsBlur(hwnd, canvas);
+         canvas.Children().Append(g_popupMorphSourceSurface);
+         canvas.Children().Append(backdrop);
+         Image panelProjection;
+@@ -12265,6 +12662,39 @@
+         art.Opacity(1.0);
+         artHost.Children().Append(artFade);
+         artHost.Children().Append(art);
++        Image lyricsCover;
++        lyricsCover.Stretch(mediax::Stretch::UniformToFill);
++        lyricsCover.IsHitTestVisible(false);
++        lyricsCover.Opacity(0.0);
++        artHost.Children().Append(lyricsCover);
++        controls::Canvas lyricsHost;
++        lyricsHost.HorizontalAlignment(HorizontalAlignment::Left);
++        lyricsHost.VerticalAlignment(VerticalAlignment::Top);
++        lyricsHost.Background(Brush(Color(0x00, 0x00, 0x00, 0x00)));
++        lyricsHost.Opacity(0.0);
++        lyricsHost.Visibility(Visibility::Collapsed);
++        ScaleTransform lyricsScale;
++        lyricsScale.ScaleX(1.0);
++        lyricsScale.ScaleY(1.0);
++        lyricsHost.RenderTransform(lyricsScale);
++        StackPanel lyricsPanel;
++        lyricsPanel.Orientation(controls::Orientation::Vertical);
++        lyricsPanel.IsHitTestVisible(false);
++        TranslateTransform lyricsScroll;
++        lyricsPanel.RenderTransform(lyricsScroll);
++        lyricsPanel.SizeChanged([](auto const&, auto const&) {
++            g_popupLyricsCentersValid = false;
++        });
++        lyricsHost.Children().Append(lyricsPanel);
++        lyricsHost.PointerWheelChanged([](auto const& sender, input::PointerRoutedEventArgs const& args) {
++            try {
++                auto element = sender.template try_as<UIElement>();
++                ScrollPopupLyrics(args.GetCurrentPoint(element).Properties().MouseWheelDelta());
++                args.Handled(true);
++            } catch (...) {}
++        });
++        artHost.Children().Append(lyricsHost);
++        g_popupLyricsViewOn = Wh_GetIntValue(L"PopupLyricsViewOn", 0) != 0;
+         Border artPointerRim;artPointerRim.IsHitTestVisible(false);artPointerRim.BorderThickness({1.1,1.1,1.1,1.1});artPointerRim.Opacity(0);
+         g_popupXamlArtPointerRim=artPointerRim;
+         artFrame.Child(artHost);
+@@ -12561,6 +12991,60 @@
+         controlsPanel.Children().Append(playButton);
+         controlsPanel.Children().Append(nextButton);
+         playbackContent.Children().Append(controlsPanel);
++        Border lyricsButton;
++        lyricsButton.Name(L"Popup_Lyrics");
++        lyricsButton.Width(32.0);
++        lyricsButton.Height(32.0);
++        lyricsButton.CornerRadius({16.0, 16.0, 16.0, 16.0});
++        lyricsButton.Background(Brush(Color(0x00, 0x00, 0x00, 0x00)));
++        lyricsButton.Visibility(Visibility::Collapsed);
++        lyricsButton.IsHitTestVisible(true);
++        {
++            controls::FontIcon lyricsGlyph;
++            lyricsGlyph.FontFamily(mediax::FontFamily(L"Segoe Fluent Icons"));
++            lyricsGlyph.Glyph(L"\uE8BD");
++            lyricsGlyph.FontSize(15.0);
++            lyricsGlyph.HorizontalAlignment(HorizontalAlignment::Center);
++            lyricsGlyph.VerticalAlignment(VerticalAlignment::Center);
++            lyricsGlyph.IsHitTestVisible(false);
++            lyricsButton.Child(lyricsGlyph);
++        }
++        lyricsButton.PointerEntered([](auto const&, input::PointerRoutedEventArgs const&) {
++            g_popupLyricsButtonHover = true;
++            StylePopupLyricsButton();
++        });
++        lyricsButton.PointerExited([](auto const&, input::PointerRoutedEventArgs const&) {
++            g_popupLyricsButtonHover = false;
++            StylePopupLyricsButton();
++        });
++        lyricsButton.PointerPressed([](auto const& sender, input::PointerRoutedEventArgs const& args) {
++            try {
++                auto border = sender.template try_as<Border>();
++                if (!border || !args.GetCurrentPoint(border).Properties().IsLeftButtonPressed()) return;
++                border.CapturePointer(args.Pointer());
++                g_popupLyricsButtonPressed = true;
++                args.Handled(true);
++            } catch (...) {}
++        });
++        lyricsButton.PointerReleased([](auto const& sender, input::PointerRoutedEventArgs const& args) {
++            if (!g_popupLyricsButtonPressed) return;
++            g_popupLyricsButtonPressed = false;
++            try {
++                auto border = sender.template try_as<Border>();
++                if (!border) return;
++                border.ReleasePointerCapture(args.Pointer());
++                auto position = args.GetCurrentPoint(border).Position();
++                if (position.X >= 0.0 && position.Y >= 0.0 &&
++                    position.X <= border.ActualWidth() && position.Y <= border.ActualHeight()) {
++                    TogglePopupLyricsView();
++                }
++                args.Handled(true);
++            } catch (...) {}
++        });
++        lyricsButton.PointerCaptureLost([](auto const&, input::PointerRoutedEventArgs const&) {
++            g_popupLyricsButtonPressed = false;
++        });
++        playbackContent.Children().Append(lyricsButton);
+ 
+         auto& events = *g_popupControls.emplace_back(std::make_unique<ControlHandlers>());
+         events.pointer.pressed = progressHitTarget.PointerPressed(winrt::auto_revoke, [](auto const& sender,
+@@ -12688,6 +13172,13 @@
+         g_popupXamlArtFrame = artFrame;
+         g_popupXamlArtFade = artFade;
+         g_popupXamlArt = art;
++        g_popupLyricsCover = lyricsCover;
++        g_popupLyricsHost = lyricsHost;
++        g_popupLyricsPanel = lyricsPanel;
++        g_popupLyricsScroll = lyricsScroll;
++        g_popupLyricsScale = lyricsScale;
++        g_popupLyricsButton = lyricsButton;
++        StylePopupLyricsButton();
+         g_popupXamlPlaybackContent = playbackContent;
+         g_popupXamlPlaybackContentScale = playbackContentScale;
+         g_popupXamlTitleHost = titleHost;
+@@ -13428,6 +13919,10 @@
+     };
+     alignPopupArtImage(g_popupXamlArtFade);
+     alignPopupArtImage(g_popupXamlArt);
++    alignPopupArtImage(g_popupLyricsCover);
++    LayoutPopupLyrics(artWidth, artHeight,
++                      static_cast<double>(targetArtScreen.right - targetArtScreen.left),
++                      static_cast<double>(targetArtScreen.bottom - targetArtScreen.top));
+     g_popupXamlArtFrame.Opacity(visibilityProgress);
+     ApplyPopupSeekScaledLayout(g_popupXamlArtFrame,
+                                g_popupXamlArtScale,
+@@ -13912,6 +14407,9 @@
+                      (screenHeight - controlsHeight) * 0.5;
+ 
+         SetCanvasPositionIfChanged(g_popupXamlControls, left, top);
++        PositionPopupLyricsButton(controlsScreen.right - popupScreen.left,
++                                  top + controlsHeight * 0.5,
++                                  showControls ? controlsOpacity : 0.0);
+ 
+         // Progress interaction owns the parent playback transform. Remove every
+         // local button spring so no child can add delayed translation or bounce.
+@@ -14018,6 +14516,10 @@
+     SyncPopupShellPaths(shellWidth, shellHeight,
+         Clamp(LerpDouble(sourceShellRadius, PopupShellTargetRadius(backdropWidth, backdropHeight), morphProgress),
+               1.0,std::min(shellWidth,shellHeight)*.5));
++    SyncPopupWindowsBlur(backdropScreen,
++        Clamp(LerpDouble(sourceShellRadius, PopupShellTargetRadius(backdropWidth, backdropHeight), morphProgress),
++              1.0,std::min(shellWidth,shellHeight)*.5),
++        visibilityProgress*PopupMorphMaterialProgress(morphProgress));
+     if (g_popupMorphSourceSurface) {
+         double radius=Clamp(LerpDouble(sourceShellRadius,PopupShellTargetRadius(backdropWidth, backdropHeight),morphProgress),1.0,std::min(shellWidth,shellHeight)*.5);
+         for (auto const& layer:g_popupMorphSourceLayers) layer.CornerRadius({radius,radius,radius,radius});
+@@ -14079,7 +14581,7 @@
+         std::chrono::duration<double>(now-g_popupMorphMaterialFrameTime).count();
+     g_popupMorphMaterialFrameTime=now;
+     if (g_popupClosing) return; // A late glass frame must not change material ownership mid-return.
+-    if (!UseOverlayPopupBackdropMaterial()) g_popupMorphMaterialAvailability=1.0;
++    if (!UsePopupCaptureOverlay()) g_popupMorphMaterialAvailability=1.0;
+     else if (g_popupBackdropOverlay && IsWindowVisible(g_popupBackdropOverlay)) {
+         // ShowPopupBackdropOverlayWhenReady only reveals a validated surface.
+         // While the incoming canvas is hidden, availability is a readiness bit,
+@@ -14202,11 +14704,14 @@
+     try {
+         RECT taskbar{};
+         GetWindowRect(g_taskbarWnd, &taskbar);
+-        bool scrollingTitle = g_compactScroll && g_compactScroll->line && element == g_compactScroll->line;
+-        auto transform = (scrollingTitle ? g_compactScroll->stationaryRow : element).TransformToVisual(nullptr);
++        // A scrolling line is wider than the island: use its fixed row instead.
++        FrameworkElement source = element;
++        for (auto* scroller : {&g_compactScroll, &g_compactArtistScroll}) {
++            if (*scroller && (*scroller)->line && element == (*scroller)->line) source = (*scroller)->stationaryRow;
++        }
++        auto transform = source.TransformToVisual(nullptr);
+         // Transform all four bounds: side taskbars may rotate their tray host.
+-        double width = element.ActualWidth();
+-        if (scrollingTitle) width = g_compactScroll->stationaryRow.ActualWidth();
++        double width = source.ActualWidth();
+         auto bounds = transform.TransformBounds({0, 0,
+             static_cast<float>(width),
+             static_cast<float>(element.ActualHeight())});
+@@ -14479,6 +14984,263 @@
+     }
+ }
+ 
++// Whether a TaskbarFrameRepeater child is one of the system buttons that the
++// "Start button always on the left" mod can pin to the leading edge: Start,
++// search, task view or widgets. App buttons are never part of the cluster.
++bool IsStartClusterButton(FrameworkElement const& element, bool* isStart) {
++    *isStart = false;
++    auto className = winrt::get_class_name(element);
++    if (className == L"Taskbar.ExperienceToggleButton") {
++        auto id = xaml::Automation::AutomationProperties::GetAutomationId(element);
++        *isStart = id == L"StartButton";
++        return true;
++    }
++    if (className == L"Taskbar.AugmentedEntryPointButton" ||
++        className == L"Taskbar.SearchBoxButton") {
++        return true;
++    }
++    if (className == L"Taskbar.TaskbarExtensionElement") {
++        auto content = element.try_as<controls::ContentControl>();
++        auto inner = content ? content.Content() : nullptr;
++        if (!inner) return false;
++        std::wstring innerClass{winrt::get_class_name(inner)};
++        return innerClass.find(L"Search") != std::wstring::npos ||
++               innerClass.find(L"ComposerEntry") != std::wstring::npos;
++    }
++    return false;
++}
++
++[[clang::no_destroy]] FrameworkElement g_startClusterRepeater = nullptr;
++[[clang::no_destroy]] FrameworkElement g_startClusterRepeaterParent = nullptr;
++
++// Space reservation for the "after Start button" placement.
++//
++// The taskbar layout sizes each button itself, so space added inside a button
++// is ignored. Instead, while the taskbar is crowded, the TaskbarFrameRepeater
++// (the panel that lays out the Start cluster and the app buttons) gets a
++// leading margin the size of the island. That shrinks the area Windows lays
++// out, centers, shrinks and overflows app buttons in. The Start cluster, which
++// that margin would also push along, is shifted back with a RenderTransform so
++// it doesn't move on screen. When there's room again the margin is removed, so
++// centered icons stay truly centered whenever they fit.
++struct StartReserveShift {
++    FrameworkElement element{nullptr};
++    mediax::TranslateTransform transform{nullptr};
++    mediax::Transform original{nullptr};
++};
++
++// Whether a RenderTransform is free to replace: unset, or an identity matrix.
++bool IsNeutralRenderTransform(mediax::Transform const& transform) {
++    if (!transform) return true;
++    auto matrix = transform.try_as<mediax::MatrixTransform>();
++    if (!matrix) return false;
++    auto m = matrix.Matrix();
++    return m.M11 == 1 && m.M12 == 0 && m.M21 == 0 && m.M22 == 1 &&
++           m.OffsetX == 0 && m.OffsetY == 0;
++}
++[[clang::no_destroy]] FrameworkElement g_startReserveRepeater = nullptr;
++xaml::Thickness g_startReserveOriginalMargin{};
++double g_startReserveApplied = 0.0;  // 0 = not applied
++bool g_startReserveVertical = false;
++[[clang::no_destroy]] std::vector<StartReserveShift> g_startReserveShifts;
++ULONGLONG g_startReserveLastChange = 0;
++
++void ReleaseStartReserveShifts(std::vector<FrameworkElement> const* keep = nullptr) {
++    for (auto it = g_startReserveShifts.begin(); it != g_startReserveShifts.end();) {
++        bool kept = false;
++        if (keep) {
++            for (auto const& e : *keep) if (e == it->element) { kept = true; break; }
++        }
++        if (kept) { ++it; continue; }
++        try {
++            if (it->element && it->element.RenderTransform() == it->transform)
++                it->element.RenderTransform(it->original);
++        } catch (...) {}
++        it = g_startReserveShifts.erase(it);
++    }
++}
++
++void ReleaseStartClusterReservation() noexcept {
++    try { ReleaseStartReserveShifts(); } catch (...) {}
++    g_startReserveShifts.clear();
++    if (g_startReserveRepeater && g_startReserveApplied > 0) {
++        try {
++            auto margin = g_startReserveRepeater.Margin();
++            double& leading = g_startReserveVertical ? margin.Top : margin.Left;
++            double original = g_startReserveVertical ? g_startReserveOriginalMargin.Top
++                                                     : g_startReserveOriginalMargin.Left;
++            // Only undo our own change, in case something else set it since.
++            if (std::abs(leading - (original + g_startReserveApplied)) < 0.01) {
++                leading = original;
++                g_startReserveRepeater.Margin(margin);
++            }
++        } catch (...) {}
++    }
++    g_startReserveRepeater = nullptr;
++    g_startReserveApplied = 0.0;
++}
++
++// Sets the repeater's leading margin to original + extent (extent 0 = remove)
++// and shifts the given cluster buttons back by the same amount.
++void SetStartReserve(FrameworkElement const& repeater, bool vertical, double extent,
++                     std::vector<FrameworkElement> const& cluster) {
++    if (repeater != g_startReserveRepeater || vertical != g_startReserveVertical) {
++        ReleaseStartClusterReservation();
++        g_startReserveRepeater = repeater;
++        g_startReserveVertical = vertical;
++        g_startReserveOriginalMargin = repeater.Margin();
++    }
++    auto margin = repeater.Margin();
++    double& leading = vertical ? margin.Top : margin.Left;
++    double& original = vertical ? g_startReserveOriginalMargin.Top : g_startReserveOriginalMargin.Left;
++    if (std::abs(leading - (original + g_startReserveApplied)) > 0.01) {
++        original = leading;  // changed by someone else (e.g. a theme): new baseline
++    }
++    double target = original + extent;
++    if (std::abs(leading - target) >= 0.01) {
++        leading = target;
++        repeater.Margin(margin);
++    }
++    g_startReserveApplied = extent;
++
++    if (extent <= 0) {
++        ReleaseStartReserveShifts();
++        return;
++    }
++    ReleaseStartReserveShifts(&cluster);
++    for (auto const& element : cluster) {
++        StartReserveShift* shift = nullptr;
++        for (auto& existing : g_startReserveShifts)
++            if (existing.element == element) { shift = &existing; break; }
++        if (!shift) {
++            // Don't fight a transform set by someone else (e.g. a theme).
++            auto original = element.RenderTransform();
++            if (!IsNeutralRenderTransform(original)) continue;
++            g_startReserveShifts.push_back({element, mediax::TranslateTransform(), original});
++            shift = &g_startReserveShifts.back();
++            element.RenderTransform(shift->transform);
++        } else if (element.RenderTransform() != shift->transform) {
++            continue;
++        }
++        if (vertical) { shift->transform.X(0); shift->transform.Y(-extent); }
++        else { shift->transform.X(-extent); shift->transform.Y(0); }
++    }
++}
++
++// Trailing edge (in placement-host coordinates) of the run of system buttons
++// that starts at the Start button: Start, then search / task view / widgets
++// when they sit right after it. With "Start button always on the left" this is
++// the left-pinned cluster; with a native layout it's the system buttons before
++// the first app. Returns false if the Start button isn't found. Also keeps the
++// space reservation up to date.
++bool FindStartClusterTrailingEdge(bool vertical, double& edge) {
++    if (!g_injectionParent || !g_islandPlacementHost) return false;
++    if (!g_startClusterRepeater || g_startClusterRepeaterParent != g_injectionParent ||
++        !VisualTreeHelper::GetParent(g_startClusterRepeater)) {
++        ReleaseStartClusterReservation();
++        g_startClusterRepeaterParent = g_injectionParent;
++        g_startClusterRepeater = FindChildByName(g_injectionParent, L"TaskbarFrameRepeater");
++        if (!g_startClusterRepeater && g_taskbarLayoutWatchRoot)
++            g_startClusterRepeater = FindChildByName(g_taskbarLayoutWatchRoot, L"TaskbarFrameRepeater");
++    }
++    if (!g_startClusterRepeater) {
++        ReleaseStartClusterReservation();
++        return false;
++    }
++
++    // Positions are layout positions inside the repeater (ActualOffset), which
++    // ignore render transforms, so our own shift doesn't affect detection.
++    struct Span { double start, end; FrameworkElement outer{nullptr}; };
++    std::vector<Span> spans;
++    std::optional<Span> startSpan;
++    double firstApp = std::numeric_limits<double>::infinity();
++    auto host = g_islandPlacementHost.as<FrameworkElement>();
++    int count = VisualTreeHelper::GetChildrenCount(g_startClusterRepeater);
++    for (int i = 0; i < count; ++i) {
++        auto child = VisualTreeHelper::GetChild(g_startClusterRepeater, i).try_as<FrameworkElement>();
++        if (!child || child.Visibility() != Visibility::Visible) continue;
++        auto offset = child.ActualOffset();
++        double childStart = vertical ? offset.y : offset.x;
++        if (childStart < -1000.0) continue;  // recycled items are parked far off-screen
++        bool isStart = false;
++        if (!IsStartClusterButton(child, &isStart)) {
++            if (child.ActualWidth() > 0 && child.ActualHeight() > 0)
++                firstApp = std::min(firstApp, childStart);
++            continue;
++        }
++        // Measure the button's inner element: the Start mod collapses pinned
++        // buttons with a negative margin, which makes the outer size unreliable.
++        if (VisualTreeHelper::GetChildrenCount(child) == 0) continue;
++        auto inner = VisualTreeHelper::GetChild(child, 0).try_as<FrameworkElement>();
++        if (!inner || inner.ActualWidth() <= 0 || inner.ActualHeight() <= 0) continue;
++        auto innerOffset = inner.ActualOffset();
++        double start = childStart + (vertical ? innerOffset.y : innerOffset.x);
++        Span span{start, start + (vertical ? inner.ActualHeight() : inner.ActualWidth()), child};
++        if (isStart) startSpan = span;
++        else spans.push_back(span);
++    }
++    if (!startSpan) {
++        ReleaseStartClusterReservation();
++        return false;
++    }
++
++    constexpr double kAdjacency = 6.0;
++    double clusterEnd = startSpan->end;  // repeater coordinates
++    std::vector<FrameworkElement> cluster{startSpan->outer};
++    for (bool grew = true; grew;) {
++        grew = false;
++        for (auto const& span : spans) {
++            if (span.start >= clusterEnd - kAdjacency && span.start <= clusterEnd + kAdjacency &&
++                span.end > clusterEnd) {
++                clusterEnd = span.end;
++                cluster.push_back(span.outer);
++                grew = true;
++            }
++        }
++    }
++
++    bool islandShown = g_playerGrid && g_playerGrid.Visibility() == Visibility::Visible;
++    double size = vertical ? g_layout.compactHeight : g_layout.compactWidth;
++    // gap (4) on the leading side, matching UpdateIslandPlacement.
++    double reserve = size + 4.0 + g_settings.marginLeft + g_settings.marginRight;
++    double applied = g_startReserveRepeater == g_startClusterRepeater ? g_startReserveApplied : 0.0;
++
++    // Everything below in repeater coordinates. The cluster is drawn shifted
++    // back by `applied`, so the island ends at clusterEnd - applied + reserve.
++    double islandEnd = clusterEnd - applied + reserve;
++    double want = applied;
++    if (!g_settings.reserveStartSpace || !islandShown) {
++        want = 0.0;
++    } else if (applied <= 0) {
++        if (firstApp < islandEnd + 2.0) want = reserve;  // app buttons reach the island
++    } else {
++        // Removing the margin recenters the app buttons, moving them back by
++        // about half of it (all of it if they're packed against the cluster).
++        bool packed = firstApp <= clusterEnd + kAdjacency;
++        double after = firstApp - (packed ? applied : applied * 0.5);
++        if (after > islandEnd + 8.0) want = 0.0;
++        else if (std::abs(applied - reserve) > 0.5) want = reserve;  // island resized
++    }
++    ULONGLONG now = GetTickCount64();
++    bool changing = std::abs(want - applied) > 0.01;
++    // Removing is throttled so a borderline taskbar settles instead of flickering.
++    if (changing && want < applied && now - g_startReserveLastChange < 1500) {
++        want = applied;
++        changing = false;
++    }
++    if (changing || (applied > 0 && want > 0)) {
++        SetStartReserve(g_startClusterRepeater, vertical, want, cluster);
++        if (changing) g_startReserveLastChange = now;
++    }
++
++    // Convert the visible cluster end to placement-host coordinates.
++    auto origin = g_startClusterRepeater.TransformToVisual(host).TransformPoint({0, 0});
++    double shown = g_startReserveRepeater == g_startClusterRepeater ? g_startReserveApplied : 0.0;
++    edge = (vertical ? origin.Y : origin.X) + clusterEnd - shown;
++
++    return true;
++}
++
+ void UpdateIslandPlacement(bool refreshAnchor, bool positionOnly) {
+     if (g_dockReservationSuspended) return;
+     if (!positionOnly) {
+@@ -14522,6 +15284,18 @@
+                                        : bounds.X + bounds.Width + gap + g_settings.marginLeft;
+             y = (hostHeight - height) * 0.5;
+         }
++    } else if (double startEdge = 0.0;
++               g_settings.position == L"taskbar_after_start" &&
++               FindStartClusterTrailingEdge(vertical, startEdge)) {
++        // Overlay right after the Start cluster; no space is reserved, so the
++        // centered app icons don't move out of the way.
++        if (vertical) {
++            x = (hostWidth - width) * 0.5;
++            y = startEdge + gap + g_settings.marginLeft;
++        } else {
++            x = startEdge + gap + g_settings.marginLeft;
++            y = (hostHeight - height) * 0.5;
++        }
+     } else {
+         bool center = g_settings.position == L"taskbar_center_edge";
+         bool end = g_settings.position == L"taskbar_right_edge" ||
+@@ -15480,13 +16254,15 @@
+             g_compactOutgoingArtistTranslate.X(-kTextSlideOffset * artistOut);
+             g_compactOutgoingArtistText.Opacity(1.0 - artistOut);
+         }
+-        if (g_compactAlbumArtImage) {
+-            g_compactAlbumArtImage.Opacity(artIn);
+-        }
+-        if (g_compactAlbumArtFade) {
+-            g_compactAlbumArtFade.Opacity(1.0 - artIn);
++        if (g_compactArtTransitionActive) {
++            if (g_compactAlbumArtImage) {
++                g_compactAlbumArtImage.Opacity(artIn);
++            }
++            if (g_compactAlbumArtFade) {
++                g_compactAlbumArtFade.Opacity(1.0 - artIn);
++            }
++            SyncCircularSideArtworkVisuals();
+         }
+-        SyncCircularSideArtworkVisuals();
+         if (g_compactTextProgress >= 1.0) {
+             ResetCompactTextAnimationVisuals();
+             StopCompactTextRenderLoop();
+@@ -15549,6 +16325,7 @@
+         RefreshCompactTextHostClip();
+     }
+ 
++    g_compactArtTransitionActive = animateArt;
+     if (animateArt) {
+         if (g_compactAlbumArtImage) {
+             g_compactAlbumArtImage.Opacity(0.0);
+@@ -17057,7 +17834,7 @@
+ bool EnsurePopupOverlayWgcDeviceResourcesLocked(HWND hwnd,
+                                                 int widthPx,
+                                                 int heightPx) {
+-    if (!UseOverlayPopupBackdropMaterial() || !hwnd ||
++    if (!UsePopupCaptureOverlay() || !hwnd ||
+         widthPx <= 0 || heightPx <= 0) {
+         return false;
+     }
+@@ -18038,10 +18815,10 @@
+         return false;
+     }
+ 
+-    if (!UseOverlayPopupBackdropMaterial() || !g_popupBackdropOverlay ||
++    if (!UsePopupCaptureOverlay() || !g_popupBackdropOverlay ||
+         !g_expandedPopup) {
+         Wh_Log(L"overlay WGC state start skipped material=%d overlay=%p popup=%p unloading=%d size=%dx%d",
+-               UseOverlayPopupBackdropMaterial(),
++               UsePopupCaptureOverlay(),
+                g_popupBackdropOverlay,
+                g_expandedPopup,
+                g_unloading.load(),
+@@ -18867,7 +19644,7 @@
+ }
+ 
+ bool EnsurePopupBackdropOverlayWindow() {
+-    if (!UseOverlayPopupBackdropMaterial()) {
++    if (!UsePopupCaptureOverlay()) {
+         return false;
+     }
+     if (g_popupBackdropOverlay) {
+@@ -19126,7 +19903,7 @@
+ }
+ 
+ void UpdatePopupBackdropOverlayWindow() {
+-    if (!UseOverlayPopupBackdropMaterial()) {
++    if (!UsePopupCaptureOverlay()) {
+         HidePopupBackdropOverlayWindow();
+         return;
+     }
+@@ -19371,6 +20148,7 @@
+     DwmSetWindowAttribute(g_expandedPopup,DWMWA_TRANSITIONS_FORCEDISABLED,
+                           &disableTransitions,sizeof(disableTransitions));
+     if (!InitializePopupXamlHost(g_expandedPopup)) {
++        if (g_settings.playerWindowsBlur) g_popupWindowsBlurFailed = true; // It needs the XAML host.
+         auto style = GetWindowLongPtrW(g_expandedPopup, GWL_EXSTYLE);
+         style &= ~static_cast<LONG_PTR>(WS_EX_NOREDIRECTIONBITMAP);
+         SetWindowLongPtrW(g_expandedPopup, GWL_EXSTYLE, style | WS_EX_LAYERED);
+@@ -19467,7 +20245,6 @@
+     g_popupAnimationTiming={true};
+     g_popupMainLandingOpacity=0.0;
+     g_popupWashNativeBlend=0.0;
+-    g_popupMorphMaterialAvailability=UseOverlayPopupBackdropMaterial()?0.0:1.0;
+     g_popupMorphMaterialFrameTime=std::chrono::steady_clock::now();
+     g_lastPopupFrameTime={};
+     g_expandedPopupCaptureExcluded = false;
+@@ -19477,6 +20254,8 @@
+         g_expanded = false;
+         return;
+     }
++    // Creating the window decides whether Windows blur is usable.
++    g_popupMorphMaterialAvailability=UsePopupCaptureOverlay()?0.0:1.0;
+ 
+     StopPlayerTrayMotion();
+     RestoreDockEdgeReservation();
+@@ -19555,7 +20334,8 @@
+     SetCompactIslandSuppressed(true);
+     if (!g_popupOpeningFramesPending) SuspendDockEdgeReservation();
+ 
+-    if (!g_settings.allowScreenCapture) {
++    // Windows blur never samples the screen, so the player needn't hide from it.
++    if (!g_settings.allowScreenCapture && !PlayerWindowsBlur()) {
+         if (SetExpandedPopupCaptureExclusion(true) && UseOverlayPopupBackdropMaterial()) {
+             DwmFlush();
+         }
+@@ -19616,6 +20396,9 @@
+     g_popupXamlBackdrop = nullptr;
+     g_popupShellStyle = nullptr;
+     g_popupMorphSourceSurface=nullptr;
++    g_popupWindowsBlurShape=nullptr;
++    g_popupWindowsBlurVisual=nullptr;
++    g_popupWindowsBlurHost=nullptr;
+     g_popupMorphFillBlend=nullptr;
+     for (auto& layer:g_popupMorphSourceLayers) layer=nullptr;
+     for (auto& path : g_popupShellPaths) path = nullptr;
+@@ -19642,6 +20425,7 @@
+     g_popupXamlPanelTranslate = nullptr;
+     g_popupArtworkTaps = {};
+     g_popupXamlArtFrame = nullptr;
++    ResetPopupLyricsState();
+     g_popupXamlArtOuterRim = nullptr;
+     g_popupXamlArtScale = nullptr;
+     g_popupXamlArtTranslate = nullptr;
+@@ -19949,7 +20733,8 @@
+ 
+ bool DynamicTransportExpandsRight() {
+     // Even the far-left tray slot belongs to the taskbar's right-hand area.
+-    bool forward = g_settings.position == L"taskbar_left_edge";
++    bool forward = g_settings.position == L"taskbar_left_edge" ||
++                   g_settings.position == L"taskbar_after_start";
+     if (g_settings.position == L"taskbar_center_edge") {
+         // The center placement has equal space on both sides; prefer forward.
+         forward = true;
+@@ -20264,6 +21049,78 @@
+ 
+ 
+ 
++void CreatePopupWindowsBlur(HWND hwnd, controls::Canvas const& canvas) {
++    if (!PlayerWindowsBlur() || !UseOverlayPopupBackdropMaterial()) return;
++    try {
++        if (!EnsureDynamicTransportClipFactory()) winrt::throw_hresult(E_FAIL);
++        // This attribute covers the whole window, so it's only ever set on the
++        // player's own window here, never on the taskbar.
++        BOOL enable = TRUE;
++        winrt::check_hresult(DwmSetWindowAttribute(hwnd, kHostBackdropAttribute, &enable, sizeof(enable)));
++        Grid host;
++        host.IsHitTestVisible(false);
++        host.UseLayoutRounding(false);
++        host.Opacity(0.0);
++        auto compositor = hosting::ElementCompositionPreview::GetElementVisual(host).Compositor();
++        auto blur = compositor.CreateSpriteVisual();
++        composition::CompositionBrush brush = compositor.CreateHostBackdropBrush();
++        if (PlayerMaterial() == L"acrylic") {
++            // DWM already blurs the host backdrop. Blur it further by the
++            // Acrylic strength, and fade it in over the lowest strengths.
++            auto effect = compositor.CreateEffectFactory(winrt::make<TaskbarBlurEffect>(
++                AcrylicBlurDeviation(g_settings.acrylicBlurStrength))).CreateBrush();
++            effect.SetSourceParameter(L"Taskbar", brush);
++            brush = effect;
++            blur.Opacity(std::min(1.f, g_settings.acrylicBlurStrength / 15.f));
++        }
++        blur.Brush(brush);
++        auto shape = compositor.as<composition::ICompositor5>().CreatePathGeometry();
++        blur.Clip(compositor.as<composition::ICompositor6>().CreateGeometricClip(shape));
++        hosting::ElementCompositionPreview::SetElementChildVisual(host, blur);
++        canvas.Children().Append(host);
++        g_popupWindowsBlurHost = host;
++        g_popupWindowsBlurVisual = blur;
++        g_popupWindowsBlurShape = shape;
++        g_popupWindowsBlurShapeKey = {};
++    } catch (winrt::hresult_error const& error) {
++        g_popupWindowsBlurFailed = true;
++        Wh_Log(L"player Windows blur unavailable hr=0x%08X, using screen capture",
++               static_cast<unsigned>(error.code().value));
++    }
++}
++
++// Follow the shell's exact outline on every frame of the morph.
++void SyncPopupWindowsBlur(PopupMorphRect const& rect, double radius, double opacity) {
++    if (!g_popupWindowsBlurHost) return;
++    double width = std::max<double>(1.0, rect.right - rect.left);
++    double height = std::max<double>(1.0, rect.bottom - rect.top);
++    try {
++        std::array<double, 3> key{width, height, radius};
++        if (key != g_popupWindowsBlurShapeKey) {
++            if (!EnsureDynamicTransportClipFactory()) winrt::throw_hresult(E_FAIL);
++            // Same inset as UpdatePopupG2ContinuousPath.
++            auto path = CreatePopupG2Geometry(
++                g_dynamicTransportClipD2dFactory.get(), width, height, radius, .65);
++            winrt::com_ptr<DynamicTransportGeometrySource> source;
++            source.attach(new DynamicTransportGeometrySource(path.as<ID2D1Geometry>()));
++            g_popupWindowsBlurShape.Path(composition::CompositionPath{
++                source.as<winrt::Windows::Graphics::IGeometrySource2D>()});
++            g_popupWindowsBlurVisual.Size({static_cast<float>(width), static_cast<float>(height)});
++            SetElementSizeIfChanged(g_popupWindowsBlurHost, width, height, .001);
++            g_popupWindowsBlurShapeKey = key;
++        }
++        SetCanvasPositionIfChanged(g_popupWindowsBlurHost, rect.left, rect.top, .001);
++        g_popupWindowsBlurHost.Opacity(Clamp(opacity, 0.0, 1.0));
++    } catch (winrt::hresult_error const& error) {
++        // Hide a stale shape and let screen capture take over.
++        g_popupWindowsBlurHost.Visibility(Visibility::Collapsed);
++        g_popupWindowsBlurHost = nullptr;
++        g_popupWindowsBlurFailed = true;
++        Wh_Log(L"player Windows blur failed hr=0x%08X, using screen capture",
++               static_cast<unsigned>(error.code().value));
++    }
++}
++
+ bool ApplyMainWashCompositionClip(FrameworkElement const& element,
+                                  double width,
+                                  double height,
+@@ -21649,6 +22506,10 @@
+         ApplyMainWashCompositionClip(clipHost, g_layout.compactWidth,
+                                     g_layout.compactHeight, g_layout.cornerRadius);
+     }
++    if (g_albumFillClip) {
++        ApplyMainWashCompositionClip(g_albumFillClip, g_layout.compactWidth,
++                                    g_layout.compactHeight, g_layout.cornerRadius);
++    }
+ 
+     if (auto occlusionFe =
+             FindChildByName(g_playerGrid, L"Island_MainTransportOcclusion")) {
+@@ -23253,6 +24114,8 @@
+ 
+         compactHeight = autoHeight;
+         compactWidth = autoWidth;
++        // Make room for the audio bars, so the track text keeps its width.
++        if (g_settings.spectrumInIsland) compactWidth += SpectrumColumnWidth();
+     }
+ 
+     if (IsVerticalTaskbar()) {
+@@ -23267,7 +24130,9 @@
+     g_layout.artImageSize = g_layout.artSize + (UseCircularSideArtwork() ? 0.0 : 2.0);
+     g_layout.artCornerRadius = UseCircularSideArtwork() ? g_layout.artSize * 0.5
+         : Clamp(g_layout.artSize * 0.29, 5.0, 10.0);
+-    g_layout.cornerRadius = Clamp(compactHeight * 0.50, 12.0, 23.0);
++    g_layout.cornerRadius = g_settings.islandCornerRadius > 0
++        ? std::min(static_cast<double>(g_settings.islandCornerRadius), compactHeight * 0.5)
++        : Clamp(compactHeight * 0.50, 12.0, 23.0);
+     g_layout.contentMarginX = Clamp(10.0 * scale, 6.0, 12.0);
+     g_layout.contentMarginY = Clamp(4.0 * scale, 2.0, 5.0);
+     g_layout.artColumnWidth = g_layout.artImageSize;
+@@ -23813,6 +24678,7 @@
+         else g_playerGrid.Width(width);
+         if (content) content.Margin({margin,g_layout.contentMarginY,margin,g_layout.contentMarginY});
+         if (washClip) ApplyMainWashCompositionClip(washClip,width,g_layout.compactHeight,g_layout.cornerRadius);
++        if (g_albumFillClip) ApplyMainWashCompositionClip(g_albumFillClip,width,g_layout.compactHeight,g_layout.cornerRadius);
+         if (g_compactTextHost) {
+             g_compactTextHost.Visibility(amount>0 ? Visibility::Visible : Visibility::Collapsed);
+             g_compactTextHost.Opacity(amount>0 ? SmoothStep(Clamp((amount-.25)/.75,0.,1.)) : 1.);
+@@ -24427,11 +25293,24 @@
+     g_compactLastTextMediaHash = UINT64_MAX;
+     g_compactScroll.emplace().previewAtRest=true;
+     textStack.Children().Append(g_compactScroll->Wrap(title, textHost));
+-    textStack.Children().Append(artist);
++    g_compactArtistScroll.emplace().previewAtRest=true;
++    g_compactArtistScroll->followsLyrics=true;
++    textStack.Children().Append(g_compactArtistScroll->Wrap(artist, textHost));
+     textHost.Children().Append(textStack);
+ 
+     content.Children().Append(textHost);
+ 
++    controls::Canvas spectrumHost;
++    spectrumHost.Name(L"Island_Spectrum");
++    spectrumHost.IsHitTestVisible(false);
++    spectrumHost.VerticalAlignment(VerticalAlignment::Center);
++    spectrumHost.HorizontalAlignment(HorizontalAlignment::Right);
++    spectrumHost.Visibility(Visibility::Collapsed);
++    controls::Grid::SetColumn(spectrumHost, 2);
++    content.Children().Append(spectrumHost);
++    g_spectrumHost = spectrumHost;
++    BuildSpectrumBars();
++
+     StackPanel details;
+     details.Name(L"Island_Details");
+     details.Orientation(controls::Orientation::Horizontal);
+@@ -24440,6 +25319,7 @@
+     details.IsHitTestVisible(false);
+     details.Opacity(0.0);
+     controls::Grid::SetColumn(details, 2);
++    g_spectrumDetails = details;
+ 
+     details.Children().Append(MakeMediaButton(
+         L"Island_Prev", L"\uE892",
+@@ -24530,6 +25410,40 @@
+     ClipPlaybackLamp(lamp, initialMainWidth, g_layout.compactHeight);
+     mainIsland.Children().Append(lamp);
+     mainIsland.Children().Append(background);
++    {
++        Grid albumFillClip;
++        albumFillClip.Name(L"Island_AlbumFillClip");
++        albumFillClip.IsHitTestVisible(false);
++        controls::Canvas::SetZIndex(albumFillClip, 0);
++        Border tint;
++        tint.IsHitTestVisible(false);
++        SolidColorBrush tintBrush;
++        tintBrush.Color(Color(0xFF, 0x00, 0x00, 0x00));
++        tint.Background(tintBrush);
++        tint.Opacity(0.0);
++        Border fill;
++        fill.IsHitTestVisible(false);
++        SolidColorBrush fillBrush;
++        fillBrush.Color(Color(0xFF, 0xFF, 0xFF, 0xFF));
++        fill.Background(fillBrush);
++        fill.Opacity(0.0);
++        fill.RenderTransformOrigin({0.0f, 0.5f});
++        ScaleTransform fillScale;
++        fillScale.ScaleX(0.0);
++        fillScale.ScaleY(1.0);
++        fill.RenderTransform(fillScale);
++        albumFillClip.Children().Append(tint);
++        albumFillClip.Children().Append(fill);
++        mainIsland.Children().Append(albumFillClip);
++        ApplyMainWashCompositionClip(albumFillClip, g_layout.compactWidth,
++                                    g_layout.compactHeight, g_layout.cornerRadius);
++        g_albumFillClip = albumFillClip;
++        g_albumTintLayer = tint;
++        g_albumTintBrush = tintBrush;
++        g_albumProgressFill = fill;
++        g_albumProgressBrush = fillBrush;
++        g_albumProgressScale = fillScale;
++    }
+     g_compactHoverLayer = Border();
+     g_compactHoverLayer.CornerRadius(background.CornerRadius());
+     g_compactHoverLayer.IsHitTestVisible(false);
+@@ -24974,6 +25888,2100 @@
+     if (g_fullscreenLocationHook) g_fullscreenWatchThread = thread;
+ }
+ 
++// ── Synced lyrics (LRCLIB, https://lrclib.net) ──────────────────────────────
++// The LRCLIB lookup, matching and LRC parsing below are adapted from
++// "Dynamic Island for Windows" by Himanshu and contributors (MIT license):
++// https://github.com/ramensoftware/windhawk-mods/blob/main/mods/dynamic-island-for-windows.wh.cpp
++namespace lyrics {
++
++struct Line {
++    int64_t timeMs = 0;
++    std::wstring text;
++};
++
++// What the worker last resolved. trackKey identifies the track it belongs to.
++struct Data {
++    std::wstring trackKey;
++    bool resolved = false;  // lookup finished (found or definitively not found)
++    std::vector<Line> lines;  // synced lines only, sorted by time
++};
++
++[[clang::no_destroy]] std::mutex g_mutex;
++[[clang::no_destroy]] Data g_data;
++std::atomic<uint64_t> g_revision{0};
++
++[[clang::no_destroy]] std::optional<std::thread> g_thread;
++std::atomic<bool> g_stop{false};
++[[clang::no_destroy]] std::mutex g_wakeMutex;
++[[clang::no_destroy]] std::condition_variable g_wakeCv;
++std::atomic<HINTERNET> g_activeRequest{nullptr};
++
++constexpr wchar_t kUserAgent[] = L"IslandMediaControls-Windhawk/" WH_MOD_VERSION;
++
++// Waits up to ms; returns false if the thread should stop.
++bool Wait(int ms) {
++    std::unique_lock lock(g_wakeMutex);
++    return !g_wakeCv.wait_for(lock, std::chrono::milliseconds(ms),
++                              [] { return g_stop.load(); });
++}
++
++std::wstring Trim(std::wstring const& s) {
++    size_t a = s.find_first_not_of(L" \t\r\n");
++    if (a == std::wstring::npos) return {};
++    size_t b = s.find_last_not_of(L" \t\r\n");
++    return s.substr(a, b - a + 1);
++}
++
++std::wstring ToLower(std::wstring s) {
++    for (auto& c : s) c = static_cast<wchar_t>(towlower(c));
++    return s;
++}
++
++// Lowercase, collapse whitespace: identifies a track across metadata refreshes.
++std::wstring TrackKey(std::wstring const& title, std::wstring const& artist) {
++    auto norm = [](std::wstring const& in) {
++        std::wstring out;
++        bool space = false;
++        for (wchar_t c : in) {
++            if (iswspace(c) || c == L'|') { space = !out.empty(); continue; }
++            if (space) { out.push_back(L' '); space = false; }
++            out.push_back(static_cast<wchar_t>(towlower(c)));
++        }
++        return out;
++    };
++    return norm(artist) + L"|" + norm(title);
++}
++
++// ---- HTTP ------------------------------------------------------------------
++struct HttpResult {
++    bool ok = false;
++    DWORD status = 0;
++    std::string body;
++    DWORD error = 0;              // WinHTTP error when !ok
++    const wchar_t* stage = L"";   // which step failed
++    // A real answer: 200 with a body, or a 4xx such as 404 "no such track" or
++    // 400 for a query LRCLIB won't take. Timeouts, 429 and 5xx are failures to
++    // retry later.
++    bool IsDefinitive() const {
++        return ok && ((status == 200 && !body.empty()) ||
++                      (status >= 400 && status < 500 && status != 408 && status != 429));
++    }
++};
++
++void LogResponse(std::wstring const& path, HttpResult const& r, bool retry) {
++    if (r.ok) {
++        Wh_Log(L"lrclib: %sGET %s -> HTTP %lu, %zu bytes", retry ? L"(retry) " : L"",
++               path.c_str(), static_cast<unsigned long>(r.status), r.body.size());
++    } else {
++        Wh_Log(L"lrclib: %sGET %s -> failed at %s, WinHTTP error %lu", retry ? L"(retry) " : L"",
++               path.c_str(), r.stage, static_cast<unsigned long>(r.error));
++    }
++}
++
++HttpResult HttpGet(std::wstring const& path) {
++    HttpResult result;
++    if (g_stop) return result;
++    HINTERNET session = WinHttpOpen(kUserAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
++                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
++    if (!session) {
++        result.error = GetLastError();
++        result.stage = L"open";
++        return result;
++    }
++    // Resolve, connect, send, receive (ms). Kept short: this runs in Explorer.
++    WinHttpSetTimeouts(session, 5000, 5000, 6000, 8000);
++    HINTERNET connect = WinHttpConnect(session, L"lrclib.net", INTERNET_DEFAULT_HTTPS_PORT, 0);
++    if (!connect) {
++        result.error = GetLastError();
++        result.stage = L"connect";
++    } else {
++        HINTERNET request = WinHttpOpenRequest(connect, L"GET", path.c_str(), nullptr,
++                                               WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
++                                               WINHTTP_FLAG_SECURE);
++        if (!request) {
++            result.error = GetLastError();
++            result.stage = L"open request";
++        } else {
++            // Published so StopThread can abort a request in flight by closing it.
++            g_activeRequest = request;
++            if (g_stop) {
++                result.stage = L"shutdown";
++            } else if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
++                                           WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
++                result.error = GetLastError();
++                result.stage = L"send";
++            } else if (!WinHttpReceiveResponse(request, nullptr)) {
++                result.error = GetLastError();
++                result.stage = L"receive";
++            } else {
++                DWORD status = 0, size = sizeof(status);
++                if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
++                                         WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
++                                         WINHTTP_NO_HEADER_INDEX)) {
++                    result.error = GetLastError();
++                    result.stage = L"status";
++                } else {
++                    bool readOk = true;
++                    for (;;) {
++                        DWORD available = 0;
++                        if (!WinHttpQueryDataAvailable(request, &available)) { readOk = false; break; }
++                        if (available == 0) break;
++                        std::vector<char> buffer(available);
++                        DWORD read = 0;
++                        if (!WinHttpReadData(request, buffer.data(), available, &read)) { readOk = false; break; }
++                        result.body.append(buffer.data(), read);
++                        if (result.body.size() > 4u * 1024u * 1024u) { readOk = false; break; }
++                    }
++                    if (readOk) {
++                        result.ok = true;
++                        result.status = status;
++                    } else {
++                        result.error = GetLastError();
++                        result.stage = L"read body";
++                    }
++                }
++            }
++            // Whoever takes the handle back closes it (here, or StopThread).
++            if (HINTERNET mine = g_activeRequest.exchange(nullptr)) WinHttpCloseHandle(mine);
++        }
++        WinHttpCloseHandle(connect);
++    }
++    WinHttpCloseHandle(session);
++    return result;
++}
++
++// ---- JSON / LRC --------------------------------------------------------------
++std::string UrlEncode(std::wstring const& value) {
++    int len = WideCharToMultiByte(CP_UTF8, 0, value.c_str(), -1, nullptr, 0, nullptr, nullptr);
++    std::string utf8;
++    if (len > 0) {
++        utf8.resize(len - 1);
++        WideCharToMultiByte(CP_UTF8, 0, value.c_str(), -1, utf8.data(), len, nullptr, nullptr);
++    }
++    static const char hex[] = "0123456789ABCDEF";
++    std::string out;
++    for (unsigned char c : utf8) {
++        bool safe = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
++                    c == '-' || c == '_' || c == '.' || c == '~';
++        if (safe) out.push_back(static_cast<char>(c));
++        else { out.push_back('%'); out.push_back(hex[c >> 4]); out.push_back(hex[c & 0xF]); }
++    }
++    return out;
++}
++
++std::wstring Enc(std::wstring const& s) {
++    std::string a = UrlEncode(s);
++    return std::wstring(a.begin(), a.end());
++}
++
++// Unescapes a raw JSON string value and decodes it from UTF-8. Surrogate
++// pairs written as two \uXXXX escapes are joined.
++std::wstring JsonUnescape(std::string const& raw) {
++    std::wstring out;
++    std::string pending;  // undecoded UTF-8 run
++    auto flush = [&] {
++        if (pending.empty()) return;
++        int n = MultiByteToWideChar(CP_UTF8, 0, pending.data(), int(pending.size()), nullptr, 0);
++        if (n > 0) {
++            size_t at = out.size();
++            out.resize(at + n);
++            MultiByteToWideChar(CP_UTF8, 0, pending.data(), int(pending.size()), out.data() + at, n);
++        }
++        pending.clear();
++    };
++    for (size_t i = 0; i < raw.size(); ++i) {
++        char c = raw[i];
++        if (c != '\\' || i + 1 >= raw.size()) { pending.push_back(c); continue; }
++        char next = raw[++i];
++        switch (next) {
++            case 'n': pending.push_back('\n'); break;
++            case 'r': pending.push_back('\r'); break;
++            case 't': pending.push_back('\t'); break;
++            case 'u':
++                if (i + 4 < raw.size()) {
++                    flush();
++                    out.push_back(static_cast<wchar_t>(strtoul(raw.substr(i + 1, 4).c_str(), nullptr, 16)));
++                    i += 4;
++                }
++                break;
++            default: pending.push_back(next); break;
++        }
++    }
++    flush();
++    return out;
++}
++
++// "key":"value" -> raw (still escaped) value. False if missing or null.
++bool JsonString(std::string const& json, const char* key, std::string* out) {
++    std::string k = std::string("\"") + key + "\":\"";
++    size_t pos = json.find(k);
++    if (pos == std::string::npos) return false;
++    pos += k.size();
++    std::string result;
++    for (size_t i = pos; i < json.size(); ++i) {
++        char c = json[i];
++        if (c == '\\' && i + 1 < json.size()) { result.push_back(c); result.push_back(json[++i]); continue; }
++        if (c == '"') { *out = std::move(result); return true; }
++        result.push_back(c);
++    }
++    return false;
++}
++
++bool JsonNumber(std::string const& json, const char* key, double* out) {
++    std::string k = std::string("\"") + key + "\":";
++    size_t pos = json.find(k);
++    if (pos == std::string::npos) return false;
++    pos += k.size();
++    while (pos < json.size() && json[pos] == ' ') ++pos;
++    if (pos >= json.size() || (json[pos] != '-' && (json[pos] < '0' || json[pos] > '9'))) return false;
++    *out = strtod(json.c_str() + pos, nullptr);
++    return true;
++}
++
++// Splits a top-level JSON array into its objects.
++std::vector<std::string> SplitArray(std::string const& json) {
++    std::vector<std::string> objects;
++    int depth = 0;
++    bool inString = false, escaped = false;
++    size_t start = std::string::npos;
++    for (size_t i = 0; i < json.size(); ++i) {
++        char c = json[i];
++        if (inString) {
++            if (escaped) escaped = false;
++            else if (c == '\\') escaped = true;
++            else if (c == '"') inString = false;
++            continue;
++        }
++        if (c == '"') inString = true;
++        else if (c == '{') { if (depth++ == 0) start = i; }
++        else if (c == '}' && --depth == 0 && start != std::string::npos) {
++            objects.push_back(json.substr(start, i - start + 1));
++            start = std::string::npos;
++        }
++    }
++    return objects;
++}
++
++// "mm:ss", "mm:ss.x", "mm:ss.xx" or "mm:ss.xxx" -> milliseconds.
++bool ParseTimestamp(std::wstring const& tag, int64_t* ms) {
++    size_t i = 0;
++    auto digits = [&](int64_t* value, size_t maxCount) {
++        size_t start = i;
++        *value = 0;
++        while (i < tag.size() && i - start < maxCount && tag[i] >= L'0' && tag[i] <= L'9')
++            *value = *value * 10 + (tag[i++] - L'0');
++        return i > start;
++    };
++    int64_t minutes = 0, seconds = 0;
++    if (!digits(&minutes, 4) || i >= tag.size() || tag[i++] != L':') return false;
++    if (!digits(&seconds, 2)) return false;
++    int64_t fraction = 0;
++    if (i < tag.size() && (tag[i] == L'.' || tag[i] == L':')) {
++        ++i;
++        size_t start = i;
++        if (!digits(&fraction, 3)) return false;
++        for (size_t n = i - start; n < 3; ++n) fraction *= 10;  // .5 -> 500, .25 -> 250
++        while (i < tag.size() && tag[i] >= L'0' && tag[i] <= L'9') ++i;  // ignore extra digits
++    }
++    if (i != tag.size()) return false;
++    *ms = minutes * 60000 + seconds * 1000 + fraction;
++    return true;
++}
++
++// Parses "[mm:ss.xx] text" lines. A line may carry several timestamps.
++std::vector<Line> ParseLrc(std::wstring const& text) {
++    std::vector<Line> lines;
++    size_t start = 0;
++    while (start < text.size()) {
++        size_t end = text.find(L'\n', start);
++        if (end == std::wstring::npos) end = text.size();
++        std::wstring line = text.substr(start, end - start);
++        start = end + 1;
++        std::vector<int64_t> times;
++        size_t pos = 0;
++        while (pos < line.size() && line[pos] == L'[') {
++            size_t close = line.find(L']', pos);
++            if (close == std::wstring::npos) break;
++            int64_t ms = 0;
++            if (!ParseTimestamp(line.substr(pos + 1, close - pos - 1), &ms)) break;  // e.g. [ar:...]
++            times.push_back(ms);
++            pos = close + 1;
++        }
++        if (times.empty()) continue;
++        std::wstring lyric = Trim(line.substr(pos));
++        for (int64_t t : times) lines.push_back({t, lyric});
++    }
++    std::stable_sort(lines.begin(), lines.end(),
++                     [](Line const& a, Line const& b) { return a.timeMs < b.timeMs; });
++    return lines;
++}
++
++bool HasNoiseWord(std::wstring const& text) {
++    static const wchar_t* const kNoise[] = {
++        L"feat", L"ft.", L"featuring", L"with ", L"remaster", L"version", L"edit", L"mix",
++        L"live", L"from ", L"official", L"video", L"audio", L"lyric", L"explicit", L"deluxe",
++        L"bonus", L"mono", L"stereo", L"single", L"radio", L"soundtrack", L"anniversary"};
++    std::wstring lower = ToLower(text);
++    for (auto w : kNoise) if (lower.find(w) != std::wstring::npos) return true;
++    return false;
++}
++
++// "Song (feat. X) - Remastered 2011 | Channel" -> "Song"
++std::wstring CleanTitle(std::wstring title) {
++    for (size_t i = 0; i < title.size();) {
++        wchar_t open = title[i];
++        if (open == L'(' || open == L'[') {
++            size_t end = title.find(open == L'(' ? L')' : L']', i + 1);
++            if (end != std::wstring::npos && HasNoiseWord(title.substr(i + 1, end - i - 1))) {
++                size_t from = i;
++                while (from > 0 && title[from - 1] == L' ') --from;
++                title.erase(from, end - from + 1);
++                i = from;
++                continue;
++            }
++        }
++        ++i;
++    }
++    size_t bar = title.find(L" | ");
++    if (bar != std::wstring::npos && bar > 0) title.resize(bar);
++    for (;;) {
++        size_t dash = title.rfind(L" - ");
++        if (dash == std::wstring::npos || dash == 0 || !HasNoiseWord(title.substr(dash + 3))) break;
++        title.resize(dash);
++    }
++    return Trim(title);
++}
++
++// "A, B" / "A feat. B" / "A - Topic" -> "A"
++std::wstring PrimaryArtist(std::wstring artist) {
++    artist = Trim(artist);
++    std::wstring lower = ToLower(artist);
++    auto endsWith = [&](const wchar_t* suffix) {
++        size_t n = wcslen(suffix);
++        return lower.size() > n && lower.compare(lower.size() - n, n, suffix) == 0;
++    };
++    if (endsWith(L" - topic")) artist.resize(artist.size() - 8);
++    else if (endsWith(L"vevo")) artist.resize(artist.size() - 4);
++    lower = ToLower(artist);
++    static const wchar_t* const kSeps[] = {L",", L";", L"/", L" feat", L" ft.", L" ft ",
++                                           L" featuring ", L" x ", L" \u00d7 ", L"&"};
++    size_t cut = std::wstring::npos;
++    for (auto sep : kSeps) {
++        size_t pos = lower.find(sep);
++        if (pos != std::wstring::npos && pos > 0) cut = std::min(cut, pos);
++    }
++    if (cut != std::wstring::npos) artist.resize(cut);
++    return Trim(artist);
++}
++
++std::wstring NormalizeMatch(std::wstring const& in) {
++    std::wstring out;
++    bool space = false;
++    for (wchar_t c : in) {
++        if (iswalnum(c)) {
++            if (space && !out.empty()) out.push_back(L' ');
++            space = false;
++            out.push_back(static_cast<wchar_t>(towlower(c)));
++        } else {
++            space = true;
++        }
++    }
++    return out;
++}
++
++// 2 = same, 1 = one contains the other, 0 = unrelated
++int TextMatch(std::wstring const& a, std::wstring const& b) {
++    std::wstring na = NormalizeMatch(a), nb = NormalizeMatch(b);
++    if (na.empty() || nb.empty()) return 0;
++    if (na == nb) return 2;
++    if (na.find(nb) != std::wstring::npos || nb.find(na) != std::wstring::npos) return 1;
++    return 0;
++}
++
++struct Pick {
++    bool found = false;
++    int score = -1;
++    std::vector<Line> lines;
++};
++
++// Scores the synced candidates in an LRCLIB response (object or array) and
++// keeps the best. `trusted` = exact /api/get answer, so title checks are skipped.
++void Consider(std::string const& body, std::wstring const& wantTitle,
++              std::wstring const& wantArtist, int wantDurationSec, bool trusted, Pick* best) {
++    std::vector<std::string> candidates;
++    size_t first = body.find_first_not_of(" \t\r\n");
++    if (first != std::string::npos && body[first] == '[') candidates = SplitArray(body);
++    else candidates.push_back(body);
++
++    constexpr size_t kMaxLogged = 15;
++    Wh_Log(L"lrclib:   %zu candidate(s)", candidates.size());
++    size_t index = 0;
++    for (auto const& c : candidates) {
++        bool logIt = index++ < kMaxLogged;
++        std::string syncedRaw, nameRaw, artistRaw;
++        JsonString(c, "trackName", &nameRaw);
++        JsonString(c, "artistName", &artistRaw);
++        std::wstring name = JsonUnescape(nameRaw), candArtist = JsonUnescape(artistRaw);
++        double id = 0, candDur = 0;
++        JsonNumber(c, "id", &id);
++        bool hasDur = JsonNumber(c, "duration", &candDur) && candDur > 0;
++        auto note = [&](const wchar_t* verdict) {
++            if (logIt) {
++                Wh_Log(L"lrclib:   #%.0f \"%s\" by \"%s\", %d s: %s", id, name.c_str(),
++                       candArtist.c_str(), hasDur ? int(candDur + 0.5) : -1, verdict);
++            }
++        };
++        if (c.find("\"instrumental\":true") != std::string::npos) { note(L"skipped, instrumental"); continue; }
++        if (!JsonString(c, "syncedLyrics", &syncedRaw) || syncedRaw.empty()) {
++            note(L"skipped, no synced lyrics (plain only)");
++            continue;
++        }
++        auto lines = ParseLrc(JsonUnescape(syncedRaw));
++        if (lines.empty()) { note(L"skipped, synced lyrics didn't parse"); continue; }
++        int durDiff = -1;
++        if (wantDurationSec > 0 && hasDur) durDiff = std::abs(int(candDur + 0.5) - wantDurationSec);
++        int score = 0;
++        if (!trusted) {
++            int titleMatch = TextMatch(name, wantTitle);
++            if (titleMatch == 0) { note(L"skipped, title doesn't match"); continue; }  // different song
++            if (durDiff > 10) {                                                         // different cut
++                std::wstring why = L"skipped, length differs by " + std::to_wstring(durDiff) + L" s";
++                note(why.c_str());
++                continue;
++            }
++            int artistMatch = wantArtist.empty() ? 1 : TextMatch(candArtist, wantArtist);
++            if (artistMatch == 0 && !(durDiff >= 0 && durDiff <= 1)) {                  // likely a cover
++                note(L"skipped, artist doesn't match and length isn't within 1 s");
++                continue;
++            }
++            score += titleMatch * 30 + artistMatch * 20;
++        }
++        if (durDiff >= 0) score += durDiff <= 2 ? 40 : (durDiff <= 5 ? 25 : 5);
++        bool better = !best->found || score > best->score;
++        std::wstring verdict = std::wstring(trusted ? L"exact match" : L"match") + L", score " +
++                               std::to_wstring(score) + L", " + std::to_wstring(lines.size()) +
++                               L" lines" + (better ? L" (best so far)" : L" (lower than best)");
++        note(verdict.c_str());
++        if (better) {
++            best->found = true;
++            best->score = score;
++            best->lines = std::move(lines);
++        }
++    }
++    if (candidates.size() > kMaxLogged) {
++        Wh_Log(L"lrclib:   ... %zu more not shown", candidates.size() - kMaxLogged);
++    }
++}
++
++// Exact lookups first, then tolerant searches. *definitive becomes false when a
++// request failed, meaning "no lyrics" can't be trusted and should be retried.
++bool Fetch(std::wstring const& title, std::wstring const& artist, std::wstring const& album,
++           int durationSec, Pick* pick, bool* definitive) {
++    *definitive = true;
++    std::wstring cleanTitle = CleanTitle(title);
++    std::wstring mainArtist = PrimaryArtist(artist);
++    std::wstring searchTitle = cleanTitle.empty() ? title : cleanTitle;
++    std::wstring searchArtist = mainArtist.empty() ? artist : mainArtist;
++
++    Wh_Log(L"lrclib: looking up title \"%s\", artist \"%s\", album \"%s\", length %d s",
++           title.c_str(), artist.c_str(), album.c_str(), durationSec);
++    if (searchTitle != title || searchArtist != artist) {
++        Wh_Log(L"lrclib: cleaned up for searching: title \"%s\", artist \"%s\"",
++               searchTitle.c_str(), searchArtist.c_str());
++    }
++
++    auto request = [&](std::wstring const& path) {
++        HttpResult r = HttpGet(path);
++        LogResponse(path, r, false);
++        if (!r.IsDefinitive() && !g_stop && Wait(400)) {  // one quick retry
++            r = HttpGet(path);
++            LogResponse(path, r, true);
++        }
++        return r;
++    };
++    // A failed request doesn't end the lookup: the next one may still answer.
++    // It only means "nothing found" can't be trusted, so it's retried later.
++    auto handle = [&](HttpResult const& r, bool trusted) {
++        if (!r.IsDefinitive()) {
++            *definitive = false;
++            return;
++        }
++        if (r.status == 200) {
++            Consider(r.body, searchTitle, searchArtist, durationSec, trusted, pick);
++        } else {
++            std::string snippet = r.body.substr(0, 160);
++            for (char& ch : snippet) if (ch == '\r' || ch == '\n') ch = ' ';
++            Wh_Log(L"lrclib:   no result: %s", JsonUnescape(snippet).c_str());
++        }
++    };
++
++    {
++        std::wstring path = L"/api/get?track_name=" + Enc(title) + L"&artist_name=" + Enc(artist);
++        if (!album.empty()) path += L"&album_name=" + Enc(album);
++        if (durationSec > 0) path += L"&duration=" + std::to_wstring(durationSec);
++        handle(request(path), true);
++    }
++    if (!pick->found && !g_stop && (searchTitle != title || searchArtist != artist)) {
++        std::wstring path = L"/api/get?track_name=" + Enc(searchTitle) + L"&artist_name=" + Enc(searchArtist);
++        if (durationSec > 0) path += L"&duration=" + std::to_wstring(durationSec);
++        handle(request(path), true);
++    }
++    if (!pick->found && !g_stop) {
++        handle(request(L"/api/search?q=" + Enc(searchTitle + L" " + searchArtist)), false);
++    }
++    if (!pick->found && !g_stop) {
++        handle(request(L"/api/search?track_name=" + Enc(searchTitle)), false);
++    }
++    if (pick->found) {
++        Wh_Log(L"lrclib: picked a result with score %d, %zu lines", pick->score, pick->lines.size());
++    } else {
++        Wh_Log(L"lrclib: nothing usable found%s",
++               *definitive ? L"" : L" (some requests failed, will retry)");
++    }
++    return pick->found;
++}
++
++void Publish(std::wstring const& key, bool resolved, std::vector<Line> lines) {
++    {
++        std::lock_guard lock(g_mutex);
++        g_data.trackKey = key;
++        g_data.resolved = resolved;
++        g_data.lines = std::move(lines);
++    }
++    ++g_revision;
++}
++
++bool Enabled() {
++    std::lock_guard lock(g_settingsMutex);
++    return g_settings.lyricsInIsland || g_settings.lyricsInPlayer;
++}
++
++// ---- Disk cache ---------------------------------------------------------------
++// One small UTF-8 file per track in the mod's storage folder, least recently
++// used first out: a hit refreshes the file's time, and after a write the oldest
++// files go once there are more than the configured number. If the folder can't
++// be used, the in-memory cache below still works.
++namespace disk {
++
++constexpr int64_t kFoundTtlSec = 90LL * 24 * 3600;  // refetch found lyrics after 90 days
++constexpr int64_t kNoneTtlSec = 3LL * 24 * 3600;    // retry "no lyrics" after 3 days
++constexpr uint64_t kMaxFileBytes = 512 * 1024;     // anything bigger is treated as corrupt
++constexpr char kMagic[] = "IMC-LYRICS 1";
++
++[[clang::no_destroy]] std::wstring g_dir;  // empty = disk cache unavailable
++bool g_dirChecked = false;
++
++int Capacity() {
++    std::lock_guard lock(g_settingsMutex);
++    return g_settings.lyricsCacheSize;
++}
++
++std::string ToUtf8(std::wstring const& w) {
++    if (w.empty()) return {};
++    int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
++                                  nullptr, 0, nullptr, nullptr);
++    if (len <= 0) return {};
++    std::string out(static_cast<size_t>(len), '\0');
++    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), len,
++                        nullptr, nullptr);
++    return out;
++}
++
++std::wstring FromUtf8(std::string const& s) {
++    if (s.empty()) return {};
++    int len = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
++    if (len <= 0) return {};
++    std::wstring out(static_cast<size_t>(len), L'\0');
++    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), len);
++    return out;
++}
++
++int64_t UnixNow() {
++    FILETIME ft{};
++    GetSystemTimeAsFileTime(&ft);
++    ULARGE_INTEGER u{};
++    u.LowPart = ft.dwLowDateTime;
++    u.HighPart = ft.dwHighDateTime;
++    return static_cast<int64_t>(u.QuadPart / 10000000ULL) - 11644473600LL;
++}
++
++uint64_t Hash(std::wstring const& key) {
++    uint64_t h = 1469598103934665603ULL;  // FNV-1a
++    for (wchar_t c : key) {
++        h ^= static_cast<uint16_t>(c);
++        h *= 1099511628211ULL;
++    }
++    return h;
++}
++
++// File layout: magic, then "key", "status" and "saved" header lines, a blank
++// line, then one "<ms>\t<text>" line per lyric line.
++std::string Serialize(std::wstring const& key, bool found, int64_t savedAt,
++                      std::vector<Line> const& lines) {
++    std::string out = kMagic;
++    out += "\nkey\t" + ToUtf8(key);
++    out += found ? "\nstatus\tfound" : "\nstatus\tnone";
++    out += "\nsaved\t" + std::to_string(savedAt) + "\n\n";
++    for (auto const& line : lines) {
++        std::string text = ToUtf8(line.text);
++        for (char& c : text) {
++            if (c == '\n' || c == '\r' || c == '\t') c = ' ';
++        }
++        out += std::to_string(line.timeMs) + "\t" + text + "\n";
++    }
++    return out;
++}
++
++bool Parse(std::string const& data, std::wstring const& key, bool& found, int64_t& savedAt,
++           std::vector<Line>& lines) {
++    size_t pos = 0;
++    auto nextLine = [&](std::string& out) {
++        if (pos >= data.size()) return false;
++        size_t end = data.find('\n', pos);
++        if (end == std::string::npos) end = data.size();
++        out.assign(data, pos, end - pos);
++        if (!out.empty() && out.back() == '\r') out.pop_back();
++        pos = end + 1;
++        return true;
++    };
++    std::string line;
++    if (!nextLine(line) || line != kMagic) return false;
++    bool haveKey = false, haveStatus = false, haveSaved = false;
++    while (nextLine(line) && !line.empty()) {
++        size_t tab = line.find('\t');
++        if (tab == std::string::npos) return false;
++        std::string name = line.substr(0, tab), value = line.substr(tab + 1);
++        if (name == "key") {
++            if (FromUtf8(value) != key) return false;  // a different track with the same hash
++            haveKey = true;
++        } else if (name == "status") {
++            found = value == "found";
++            haveStatus = true;
++        } else if (name == "saved") {
++            char* end = nullptr;
++            savedAt = std::strtoll(value.c_str(), &end, 10);
++            haveSaved = end && *end == '\0' && !value.empty();
++        }
++    }
++    if (!haveKey || !haveStatus || !haveSaved) return false;
++    lines.clear();
++    while (nextLine(line)) {
++        if (line.empty()) continue;
++        size_t tab = line.find('\t');
++        if (tab == std::string::npos) return false;
++        std::string time = line.substr(0, tab);
++        char* end = nullptr;
++        long long ms = std::strtoll(time.c_str(), &end, 10);
++        if (time.empty() || !end || *end != '\0' || ms < 0) return false;
++        lines.push_back({static_cast<int64_t>(ms), FromUtf8(line.substr(tab + 1))});
++    }
++    std::stable_sort(lines.begin(), lines.end(),
++                     [](Line const& a, Line const& b) { return a.timeMs < b.timeMs; });
++    return true;
++}
++
++bool Expired(bool found, int64_t savedAt, int64_t now) {
++    int64_t age = now - savedAt;
++    return age < -3600 || age > (found ? kFoundTtlSec : kNoneTtlSec);
++}
++
++std::wstring const& Dir() {
++    if (g_dirChecked) return g_dir;
++    g_dirChecked = true;
++    wchar_t buffer[MAX_PATH] = {};
++    size_t length = Wh_GetModStoragePath(buffer, ARRAYSIZE(buffer));
++    if (length == 0 || length >= ARRAYSIZE(buffer) - 8) {
++        Wh_Log(L"lyrics: no storage folder, caching in memory only");
++        return g_dir;
++    }
++    CreateDirectoryW(buffer, nullptr);  // normally there already
++    std::wstring dir = std::wstring(buffer, length) + L"\\lyrics";
++    if (!CreateDirectoryW(dir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
++        Wh_Log(L"lyrics: can't create %s (error %lu), caching in memory only", dir.c_str(),
++               GetLastError());
++        return g_dir;
++    }
++    g_dir = dir;
++    Wh_Log(L"lyrics: disk cache folder %s", g_dir.c_str());
++    return g_dir;
++}
++
++std::wstring PathFor(std::wstring const& key) {
++    static constexpr wchar_t kHex[] = L"0123456789abcdef";
++    uint64_t hash = Hash(key);
++    std::wstring name(16, L'0');
++    for (int i = 15; i >= 0; --i, hash >>= 4) name[i] = kHex[hash & 0xF];
++    return Dir() + L"\\" + name + L".lrc";
++}
++
++// Reads the cached result for `key`. found=false means "no synced lyrics".
++bool Load(std::wstring const& key, bool& found, std::vector<Line>& lines) {
++    if (Capacity() <= 0 || Dir().empty()) return false;
++    std::wstring path = PathFor(key);
++    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ,
++                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++    if (file == INVALID_HANDLE_VALUE) return false;
++    bool ok = false;
++    LARGE_INTEGER size{};
++    if (GetFileSizeEx(file, &size) && size.QuadPart > 0 &&
++        static_cast<uint64_t>(size.QuadPart) <= kMaxFileBytes) {
++        std::string data(static_cast<size_t>(size.QuadPart), '\0');
++        DWORD read = 0;
++        int64_t savedAt = 0;
++        if (ReadFile(file, data.data(), static_cast<DWORD>(data.size()), &read, nullptr) &&
++            read == data.size() && Parse(data, key, found, savedAt, lines) &&
++            !Expired(found, savedAt, UnixNow())) {
++            ok = true;
++            // Mark it as recently used, so trimming keeps it.
++            FILETIME now{};
++            GetSystemTimeAsFileTime(&now);
++            SetFileTime(file, nullptr, nullptr, &now);
++        }
++    }
++    CloseHandle(file);
++    if (!ok) DeleteFileW(path.c_str());  // stale, corrupt or from another track
++    return ok;
++}
++
++// Deletes the least recently used files beyond `capacity`.
++void Trim(int capacity) {
++    WIN32_FIND_DATAW data{};
++    HANDLE find = FindFirstFileW((Dir() + L"\\*.lrc").c_str(), &data);
++    if (find == INVALID_HANDLE_VALUE) return;
++    std::vector<std::pair<uint64_t, std::wstring>> files;
++    do {
++        if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
++        uint64_t time = (static_cast<uint64_t>(data.ftLastWriteTime.dwHighDateTime) << 32) |
++                        data.ftLastWriteTime.dwLowDateTime;
++        files.emplace_back(time, data.cFileName);
++    } while (FindNextFileW(find, &data));
++    FindClose(find);
++    if (files.size() <= static_cast<size_t>(capacity)) return;
++    size_t excess = files.size() - static_cast<size_t>(capacity);
++    std::partial_sort(files.begin(), files.begin() + excess, files.end());
++    for (size_t i = 0; i < excess; ++i) {
++        DeleteFileW((Dir() + L"\\" + files[i].second).c_str());
++    }
++}
++
++void Store(std::wstring const& key, bool found, std::vector<Line> const& lines) {
++    int capacity = Capacity();
++    if (capacity <= 0 || Dir().empty()) return;
++    std::string data = Serialize(key, found, UnixNow(), lines);
++    std::wstring path = PathFor(key);
++    std::wstring temp = path + L".part";
++    HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
++                              FILE_ATTRIBUTE_NORMAL, nullptr);
++    if (file == INVALID_HANDLE_VALUE) return;
++    DWORD written = 0;
++    bool ok = WriteFile(file, data.data(), static_cast<DWORD>(data.size()), &written, nullptr) &&
++              written == data.size();
++    CloseHandle(file);
++    if (!ok || !MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
++        DeleteFileW(temp.c_str());
++        return;
++    }
++    Trim(capacity);
++}
++
++}  // namespace disk
++
++void ThreadProc() {
++    // Small in-memory cache, most recently used last: track key -> lines
++    // (empty = no synced lyrics). The disk cache sits behind it.
++    std::deque<std::pair<std::wstring, std::vector<Line>>> cache;
++    std::wstring failedKey;
++    int failCount = 0;
++    auto retryAt = std::chrono::steady_clock::time_point{};
++
++    while (!g_stop) {
++        bool hasSession = false;
++        std::wstring title, artist, album;
++        int64_t durationTicks = 0;
++        {
++            std::lock_guard lock(g_mediaMutex);
++            hasSession = g_media.hasSession;
++            title = g_media.title;
++            artist = g_media.artist;
++            album = g_media.album;
++            durationTicks = g_media.durationTicks;
++        }
++        if (!Enabled() || !hasSession || title.empty() || title == L"Unknown title") {
++            if (!Wait(1000)) break;
++            continue;
++        }
++        std::wstring key = TrackKey(title, artist);
++        bool upToDate = false;
++        {
++            std::lock_guard lock(g_mutex);
++            upToDate = g_data.trackKey == key && g_data.resolved;
++        }
++        bool waitingRetry = key == failedKey && std::chrono::steady_clock::now() < retryAt;
++        if (upToDate || waitingRetry) {
++            if (!Wait(500)) break;
++            continue;
++        }
++        if (key != failedKey) { failedKey.clear(); failCount = 0; }
++
++        auto cached = std::find_if(cache.begin(), cache.end(),
++                                   [&](auto const& e) { return e.first == key; });
++        if (cached != cache.end()) {
++            auto entry = std::move(*cached);
++            cache.erase(cached);
++            cache.push_back(std::move(entry));
++            Wh_Log(L"lyrics: memory cache hit for \"%s\": %s", key.c_str(),
++                   cache.back().second.empty() ? L"no lyrics" : L"lyrics");
++            Publish(key, true, cache.back().second);
++            continue;
++        }
++        {
++            bool found = false;
++            std::vector<Line> lines;
++            if (disk::Load(key, found, lines)) {
++                if (!found) lines.clear();
++                Wh_Log(L"lyrics: disk cache hit for \"%s\": %s", key.c_str(),
++                       lines.empty() ? L"no lyrics (looked up again after 3 days, or clear the cache)"
++                                     : L"lyrics");
++                cache.emplace_back(key, lines);
++                if (cache.size() > 50) cache.pop_front();
++                Publish(key, true, std::move(lines));
++                continue;
++            }
++        }
++
++        // New track: clear old lyrics now, then let metadata settle (players
++        // often report title, artist and duration in separate updates).
++        Publish(key, false, {});
++        if (!Wait(700)) break;
++        {
++            std::lock_guard lock(g_mediaMutex);
++            if (TrackKey(g_media.title, g_media.artist) != key) continue;
++            album = g_media.album;
++            durationTicks = g_media.durationTicks;
++        }
++
++        int durationSec = durationTicks > 0 ? int(durationTicks / 10000000.0 + 0.5) : 0;
++        Pick pick;
++        bool definitive = true;
++        Fetch(title, artist, album, durationSec, &pick, &definitive);
++        if (g_stop) break;
++        if (pick.found || definitive) {
++            disk::Store(key, pick.found, pick.lines);
++            cache.emplace_back(key, pick.lines);
++            if (cache.size() > 50) cache.pop_front();
++            Publish(key, true, std::move(pick.lines));
++            failedKey.clear();
++            failCount = 0;
++            Wh_Log(L"lyrics: %s for current track", pick.found ? L"found" : L"none");
++        } else {
++            // Network trouble: try again later, backing off up to 5 minutes.
++            failedKey = key;
++            failCount = std::min(failCount + 1, 5);
++            retryAt = std::chrono::steady_clock::now() + std::chrono::seconds(15 << (failCount - 1));
++            Wh_Log(L"lyrics: lookup failed, retrying in %d s", 15 << (failCount - 1));
++        }
++    }
++}
++
++void StartThread() {
++    if (g_thread) return;
++    g_stop = false;
++    g_thread.emplace(ThreadProc);
++}
++
++void StopThread() {
++    g_stop = true;
++    g_wakeCv.notify_all();
++    if (HINTERNET request = g_activeRequest.exchange(nullptr)) WinHttpCloseHandle(request);
++    if (g_thread && g_thread->joinable()) g_thread->join();
++    g_thread.reset();
++}
++
++// The lyric line to show for the playing track, if any. False before the first
++// line, without synced lyrics, or when the feature is off.
++bool CurrentLine(std::wstring& out, double* fraction = nullptr) {
++    if (!g_settings.lyricsInIsland) return false;
++    std::wstring key;
++    {
++        std::lock_guard lock(g_mediaMutex);
++        if (!g_media.hasSession) return false;
++        key = TrackKey(g_media.title, g_media.artist);
++    }
++    auto progress = SnapshotMediaProgress();
++    int64_t positionMs = MediaPositionAt(progress, std::chrono::steady_clock::now()) / 10000 +
++                         g_settings.lyricsOffsetMs;
++    std::lock_guard lock(g_mutex);
++    if (g_data.trackKey != key || g_data.lines.empty()) return false;
++    auto it = std::upper_bound(g_data.lines.begin(), g_data.lines.end(), positionMs,
++                               [](int64_t t, Line const& line) { return t < line.timeMs; });
++    if (it == g_data.lines.begin()) return false;
++    auto next = it;
++    --it;
++    out = it->text.empty() ? std::wstring(L"\u266A") : it->text;  // ♪ for instrumental gaps
++    if (fraction) {
++        // How far a long line should have panned: start after the first 15%
++        // of the line's time and reach the end at 85%.
++        double duration = std::max<double>(500.0, double((next != g_data.lines.end()
++            ? next->timeMs : it->timeMs + 5000) - it->timeMs));
++        *fraction = Clamp((double(positionMs - it->timeMs) - duration * 0.15) / (duration * 0.70), 0.0, 1.0);
++    }
++    return true;
++}
++
++// The playing track's key and position (with the user's offset applied).
++bool CurrentTrackPosition(std::wstring& key, int64_t& positionMs) {
++    {
++        std::lock_guard lock(g_mediaMutex);
++        if (!g_media.hasSession) return false;
++        key = TrackKey(g_media.title, g_media.artist);
++    }
++    auto progress = SnapshotMediaProgress();
++    positionMs = MediaPositionAt(progress, std::chrono::steady_clock::now()) / 10000 +
++                 g_settings.lyricsOffsetMs;
++    return true;
++}
++
++// Copies the synced lines for `key`; false if there are none (yet).
++bool LinesFor(std::wstring const& key, std::vector<Line>& out) {
++    std::lock_guard lock(g_mutex);
++    if (g_data.trackKey != key || g_data.lines.empty()) return false;
++    out = g_data.lines;
++    return true;
++}
++
++// Index of the line being sung at positionMs; -1 before the first line.
++int LineIndexAt(std::vector<Line> const& lines, int64_t positionMs) {
++    auto it = std::upper_bound(lines.begin(), lines.end(), positionMs,
++                               [](int64_t t, Line const& line) { return t < line.timeMs; });
++    return static_cast<int>(it - lines.begin()) - 1;
++}
++
++}  // namespace lyrics
++
++// ── Audio bars: system audio level ───────────────────────────────────────────
++// Ported from Dynamic Island for Windows (MIT): a WASAPI loopback capture of
++// the default output device feeds a short ring of smoothed loudness values,
++// one per 64-frame chunk; each bar shows one of the most recent values. The
++// capture only runs while the bars are visible and media is playing, and the
++// audio never leaves this process.
++namespace spectrum {
++
++constexpr size_t kRing = 48;
++constexpr size_t kStep = 4;          // ring entries between neighbouring bars
++constexpr int kMaxBars = 10;         // kMaxBars * kStep must stay below kRing
++constexpr GUID kSubTypeIeeeFloat = {
++    0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
++
++[[clang::no_destroy]] std::mutex g_mutex;
++[[clang::no_destroy]] std::array<float, kRing> g_ring{};
++size_t g_write = 0;
++std::atomic<bool> g_needed{false};  // set by the UI: bars visible and playing
++std::atomic<bool> g_stop{false};
++[[clang::no_destroy]] std::optional<std::thread> g_thread;
++[[clang::no_destroy]] std::mutex g_wakeMutex;
++[[clang::no_destroy]] std::condition_variable g_wakeCv;
++
++bool Pause(int ms) {
++    std::unique_lock lock(g_wakeMutex);
++    return !g_wakeCv.wait_for(lock, std::chrono::milliseconds(ms), [] { return g_stop.load(); });
++}
++
++// Quick attack for beats, slow release for decay.
++void Push(float amplitude) {
++    std::lock_guard lock(g_mutex);
++    float last = g_write > 0 ? g_ring[(g_write - 1) % kRing] : 0.0f;
++    float smoothed = amplitude > last ? last * 0.3f + amplitude * 0.7f
++                                      : last * 0.85f + amplitude * 0.15f;
++    g_ring[g_write % kRing] = smoothed;
++    ++g_write;
++}
++
++bool IsFloatFormat(WAVEFORMATEX const* format) {
++    return format->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
++           (format->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
++            format->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX) &&
++            IsEqualGUID(reinterpret_cast<WAVEFORMATEXTENSIBLE const*>(format)->SubFormat,
++                        kSubTypeIeeeFloat));
++}
++
++// Pushes one RMS value per 64-frame chunk; returns the loudest one.
++float PushPacket(BYTE const* data, UINT32 frames, WAVEFORMATEX const* format) {
++    if (!data || !frames || !format || !format->nChannels) {
++        Push(0.0f);
++        return 0.0f;
++    }
++    constexpr UINT32 kChunkFrames = 64;
++    UINT32 channels = format->nChannels;
++    bool isFloat = IsFloatFormat(format);
++    if (!isFloat && format->wBitsPerSample != 16) {
++        Push(0.0f);  // unusual formats: show silence rather than guess
++        return 0.0f;
++    }
++    float loudest = 0.0f;
++    for (UINT32 frame = 0; frame < frames; frame += kChunkFrames) {
++        UINT32 chunk = std::min(kChunkFrames, frames - frame);
++        size_t samples = static_cast<size_t>(chunk) * channels;
++        size_t start = static_cast<size_t>(frame) * channels;
++        double sum = 0.0;
++        if (isFloat) {
++            auto const* f = reinterpret_cast<float const*>(data);
++            for (size_t i = 0; i < samples; ++i) sum += double(f[start + i]) * f[start + i];
++        } else {
++            auto const* s = reinterpret_cast<int16_t const*>(data);
++            for (size_t i = 0; i < samples; ++i) {
++                double v = s[start + i] / 32768.0;
++                sum += v * v;
++            }
++        }
++        float level = std::clamp(static_cast<float>(std::sqrt(sum / samples) * 4.0), 0.0f, 1.0f);
++        loudest = std::max(loudest, level);
++        Push(level);
++    }
++    return loudest;
++}
++
++bool MediaPlaying() {
++    std::lock_guard lock(g_mediaMutex);
++    return g_media.hasSession && g_media.isPlaying;
++}
++
++void ThreadProc() {
++    HRESULT coInit = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
++    while (!g_stop) {
++        if (!g_needed) {
++            if (!Pause(250)) break;
++            continue;
++        }
++        winrt::com_ptr<IMMDeviceEnumerator> enumerator;
++        winrt::com_ptr<IMMDevice> device;
++        winrt::com_ptr<IAudioClient> client;
++        winrt::com_ptr<IAudioCaptureClient> capture;
++        WAVEFORMATEX* mixFormat = nullptr;
++        HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
++                                      __uuidof(IMMDeviceEnumerator), enumerator.put_void());
++        if (SUCCEEDED(hr)) hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, device.put());
++        if (SUCCEEDED(hr)) {
++            hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.put_void());
++        }
++        if (SUCCEEDED(hr)) hr = client->GetMixFormat(&mixFormat);
++        if (SUCCEEDED(hr)) {
++            hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
++                                    10000000 / 5, 0, mixFormat, nullptr);
++        }
++        if (SUCCEEDED(hr)) hr = client->GetService(__uuidof(IAudioCaptureClient), capture.put_void());
++        if (SUCCEEDED(hr)) hr = client->Start();
++        if (FAILED(hr)) {
++            if (mixFormat) CoTaskMemFree(mixFormat);
++            Wh_Log(L"audio bars: loopback capture failed (0x%08X), retrying", static_cast<unsigned>(hr));
++            if (!Pause(2500)) break;
++            continue;
++        }
++
++        // Reconnect if media plays but no packets arrive for 5 s: the default
++        // device changed or the engine stalled.
++        auto lastPacket = std::chrono::steady_clock::now();
++        auto nextCheck = lastPacket + std::chrono::seconds(1);
++        while (Pause(16) && g_needed) {
++            UINT32 packetFrames = 0;
++            if (FAILED(capture->GetNextPacketSize(&packetFrames))) break;
++            int packets = 0;
++            float loudest = 0.0f;
++            while (packetFrames > 0) {
++                BYTE* data = nullptr;
++                UINT32 frames = 0;
++                DWORD flags = 0;
++                if (FAILED(capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) break;
++                lastPacket = std::chrono::steady_clock::now();
++                if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
++                    Push(0.0f);
++                } else {
++                    loudest = std::max(loudest, PushPacket(data, frames, mixFormat));
++                }
++                capture->ReleaseBuffer(frames);
++                ++packets;
++                if (FAILED(capture->GetNextPacketSize(&packetFrames))) packetFrames = 0;
++            }
++            if (packets == 0 || loudest <= 0.001f) Push(0.0f);
++            auto now = std::chrono::steady_clock::now();
++            if (now >= nextCheck) {
++                nextCheck = now + std::chrono::seconds(1);
++                if (MediaPlaying() && now - lastPacket > std::chrono::seconds(5)) {
++                    Wh_Log(L"audio bars: capture stalled, reconnecting");
++                    break;
++                }
++            }
++        }
++        client->Stop();
++        if (mixFormat) CoTaskMemFree(mixFormat);
++    }
++    if (SUCCEEDED(coInit)) CoUninitialize();
++}
++
++void StartThread() {
++    if (g_thread) return;
++    g_stop = false;
++    g_thread.emplace(ThreadProc);
++}
++
++void StopThread() {
++    g_stop = true;
++    g_needed = false;
++    g_wakeCv.notify_all();
++    if (g_thread && g_thread->joinable()) g_thread->join();
++    g_thread.reset();
++}
++
++// The level each bar shows, oldest bar first (count <= kMaxBars).
++void Levels(float* out, int count) {
++    std::lock_guard lock(g_mutex);
++    for (int i = 0; i < count; ++i) {
++        size_t offset = static_cast<size_t>(count - i) * kStep;
++        out[i] = g_ring[(g_write + kRing - offset) % kRing];
++    }
++}
++
++}  // namespace spectrum
++
++
++// ── Scrolling text ───────────────────────────────────────────────────────────
++// What TitleScroller (declared near the globals) needs to know about playback.
++bool ScrollingTextPlaying() {
++    auto state = SnapshotMediaProgress();
++    return state.hasSession && state.isPlaying;
++}
++
++bool ScrollingTextVisible(bool compact) {
++    // The text host is collapsed whenever the island shows artwork only.
++    return compact ? !g_expanded && g_compactTextHost &&
++                         g_compactTextHost.Visibility() == Visibility::Visible
++                   : g_expanded || g_popupClosing;
++}
++
++// How far a lyric line should have panned (0..1), or < 0 when the island's
++// second line isn't showing the current lyric.
++double CompactLyricScrollFraction(TextBlock const& text) {
++    std::wstring line;
++    double fraction = -1.0;
++    if (!lyrics::CurrentLine(line, &fraction) || text.Text() != line) return -1.0;
++    return fraction;
++}
++
++// A scroller stops asking for frames once its text rests at the start; the
++// layout timer calls this to pick up play/pause and the player opening.
++void ResumeScrollingText() {
++    for (auto* scroller : {&g_popupScroll, &g_compactScroll, &g_compactArtistScroll}) {
++        if (*scroller) (*scroller)->Resume();
++    }
++}
++
++// ── Full lyrics in the expanded player ───────────────────────────────────────
++// The line list is laid out at the artwork's final size and scaled with it, so
++// the opening animation never re-wraps text. The current line is bright and
++// sits a little above the middle; the list eases along as the song plays. The
++// mouse wheel looks back or ahead, then it returns to the current line.
++constexpr double kPopupLyricsPad = 16.0;
++constexpr double kPopupLyricsLineGap = 10.0;
++constexpr double kPopupLyricsFontSize = 17.0;
++constexpr double kPopupLyricsDimOpacity = 0.38;
++constexpr double kPopupLyricsAnchor = 0.42;       // current line's height in the view
++constexpr double kPopupLyricsManualHoldSec = 3.0; // wheel scroll before returning
++bool g_popupLyricsAvailable = false;
++bool g_popupLyricsHooked = false;
++winrt::event_token g_popupLyricsToken{};
++std::chrono::steady_clock::time_point g_popupLyricsLastFrame{};
++double g_popupLyricsProgress = 0.0;  // 0 = cover, 1 = lyrics
++double g_popupLyricsAppliedProgress = -1.0;
++double g_popupLyricsOffset = 0.0;    // scroll, DIP; positive moves the text up
++double g_popupLyricsManual = 0.0;    // wheel offset on top of the automatic one
++std::chrono::steady_clock::time_point g_popupLyricsManualUntil{};
++bool g_popupLyricsSnap = true;       // jump instead of easing to the next position
++double g_popupLyricsFinalWidth = 0.0;
++double g_popupLyricsFinalHeight = 0.0;
++[[clang::no_destroy]] std::wstring g_popupLyricsKey;
++uint64_t g_popupLyricsRevision = UINT64_MAX;
++[[clang::no_destroy]] std::vector<lyrics::Line> g_popupLyricsLines;
++[[clang::no_destroy]] std::vector<double> g_popupLyricsLineOpacity;
++[[clang::no_destroy]] std::vector<double> g_popupLyricsCenters;
++int g_popupLyricsIndex = -2;
++
++// A darkened, heavily blurred copy of the cover with its rounded mask kept.
++// Built once per track: shrink to a small grid, blur that, then stretch it back.
++PreparedBitmap BuildPopupLyricsCoverBitmap(PreparedBitmap const& art) {
++    PreparedBitmap out;
++    UINT w = art.width, h = art.height;
++    if (!w || !h || art.pixels.size() < static_cast<size_t>(w) * h * 4) return out;
++    constexpr int kGrid = 24;
++    constexpr double kDarken = 0.48;
++    std::vector<double> grid(kGrid * kGrid * 4, 0.0);
++    for (int gy = 0; gy < kGrid; ++gy) {
++        UINT y0 = gy * h / kGrid, y1 = std::max<UINT>(y0 + 1, (gy + 1) * h / kGrid);
++        for (int gx = 0; gx < kGrid; ++gx) {
++            UINT x0 = gx * w / kGrid, x1 = std::max<UINT>(x0 + 1, (gx + 1) * w / kGrid);
++            double sum[4] = {0, 0, 0, 0};
++            for (UINT y = y0; y < y1 && y < h; ++y) {
++                uint8_t const* row = art.pixels.data() + (static_cast<size_t>(y) * w) * 4;
++                for (UINT x = x0; x < x1 && x < w; ++x) {
++                    for (int c = 0; c < 4; ++c) sum[c] += row[x * 4 + c];
++                }
++            }
++            double count = std::max(1.0, double(y1 - y0) * double(x1 - x0));
++            for (int c = 0; c < 4; ++c) grid[(gy * kGrid + gx) * 4 + c] = sum[c] / count;
++        }
++    }
++    // Three box passes each way (radius 2) approximate a wide Gaussian.
++    std::vector<double> temp(grid.size());
++    auto pass = [&](bool horizontal) {
++        constexpr int r = 2;
++        for (int y = 0; y < kGrid; ++y) {
++            for (int x = 0; x < kGrid; ++x) {
++                double sum[4] = {0, 0, 0, 0};
++                for (int k = -r; k <= r; ++k) {
++                    int sx = horizontal ? std::clamp(x + k, 0, kGrid - 1) : x;
++                    int sy = horizontal ? y : std::clamp(y + k, 0, kGrid - 1);
++                    for (int c = 0; c < 4; ++c) sum[c] += grid[(sy * kGrid + sx) * 4 + c];
++                }
++                for (int c = 0; c < 4; ++c) temp[(y * kGrid + x) * 4 + c] = sum[c] / (2 * r + 1);
++            }
++        }
++        grid.swap(temp);
++    };
++    for (int i = 0; i < 3; ++i) { pass(true); pass(false); }
++    // Premultiplied average -> plain colour, so the transparent corners don't
++    // darken the edges.
++    for (int i = 0; i < kGrid * kGrid; ++i) {
++        double a = grid[i * 4 + 3];
++        for (int c = 0; c < 3; ++c) {
++            grid[i * 4 + c] = a > 0.5 ? std::min(255.0, grid[i * 4 + c] * 255.0 / a) : 0.0;
++        }
++    }
++    out.width = w;
++    out.height = h;
++    out.pixels.resize(static_cast<size_t>(w) * h * 4);
++    for (UINT y = 0; y < h; ++y) {
++        double fy = std::clamp((y + 0.5) * kGrid / h - 0.5, 0.0, double(kGrid - 1));
++        int y0 = static_cast<int>(fy), y1 = std::min(y0 + 1, kGrid - 1);
++        double ty = fy - y0;
++        for (UINT x = 0; x < w; ++x) {
++            double fx = std::clamp((x + 0.5) * kGrid / w - 0.5, 0.0, double(kGrid - 1));
++            int x0 = static_cast<int>(fx), x1 = std::min(x0 + 1, kGrid - 1);
++            double tx = fx - x0;
++            size_t i = (static_cast<size_t>(y) * w + x) * 4;
++            double alpha = art.pixels[i + 3];
++            double scale = kDarken * alpha / 255.0;
++            for (int c = 0; c < 3; ++c) {
++                double top = grid[(y0 * kGrid + x0) * 4 + c] * (1 - tx) + grid[(y0 * kGrid + x1) * 4 + c] * tx;
++                double bottom = grid[(y1 * kGrid + x0) * 4 + c] * (1 - tx) + grid[(y1 * kGrid + x1) * 4 + c] * tx;
++                double value = (top * (1 - ty) + bottom * ty) * scale;
++                out.pixels[i + c] = static_cast<uint8_t>(std::clamp(std::lround(value), 0L, 255L));
++            }
++            out.pixels[i + 3] = art.pixels[i + 3];
++        }
++    }
++    return out;
++}
++
++mediax::ImageSource MakePopupLyricsCoverSource(PreparedBitmap const& art) {
++    try {
++        PreparedBitmap blurred = BuildPopupLyricsCoverBitmap(art);
++        if (blurred.pixels.empty()) return nullptr;
++        imaging::WriteableBitmap bitmap(static_cast<int32_t>(blurred.width),
++                                        static_cast<int32_t>(blurred.height));
++        auto buffer = bitmap.PixelBuffer();
++        winrt::com_ptr<IBufferByteAccess> access;
++        winrt::check_hresult(winrt::get_unknown(buffer)->QueryInterface(
++            kIID_IBufferByteAccess, access.put_void()));
++        BYTE* destination = nullptr;
++        winrt::check_hresult(access->Buffer(&destination));
++        std::memcpy(destination, blurred.pixels.data(), blurred.pixels.size());
++        bitmap.Invalidate();
++        return bitmap;
++    } catch (...) {
++        return nullptr;
++    }
++}
++
++bool PopupLyricsFeatureOn() {
++    return g_settings.lyricsInPlayer && !g_settings.compact;
++}
++
++void StylePopupLyricsButton() {
++    if (!g_popupLyricsButton) return;
++    try {
++        bool dark = IsDarkModeApprox();
++        if (g_popupLyricsViewOn && g_popupLyricsAvailable) {
++            g_popupLyricsButton.Background(Brush(dark ? Color(0x3A, 0xFF, 0xFF, 0xFF)
++                                                      : Color(0x26, 0x00, 0x00, 0x00)));
++        } else if (g_popupLyricsButtonHover && g_popupLyricsAvailable) {
++            g_popupLyricsButton.Background(PopupButtonHoverBrush(dark));
++        } else {
++            g_popupLyricsButton.Background(Brush(Color(0x00, 0x00, 0x00, 0x00)));
++        }
++        if (auto icon = g_popupLyricsButton.Child().try_as<controls::FontIcon>()) {
++            icon.Foreground(Brush(PopupPrimaryTextColor()));
++            icon.Opacity(g_popupLyricsAvailable ? 1.0 : 0.35);
++        }
++    } catch (...) {}
++}
++
++void SetPopupLyricsAvailable(bool available) {
++    if (available == g_popupLyricsAvailable) return;
++    g_popupLyricsAvailable = available;
++    StylePopupLyricsButton();
++}
++
++void PositionPopupLyricsButton(double right, double centerY, double opacity) {
++    if (!g_popupLyricsButton) return;
++    bool show = PopupLyricsFeatureOn() && opacity > 0.001;
++    g_popupLyricsButton.Visibility(show ? Visibility::Visible : Visibility::Collapsed);
++    if (!show) return;
++    constexpr double size = 32.0;
++    SetCanvasPositionIfChanged(g_popupLyricsButton, right - size, centerY - size * 0.5);
++    g_popupLyricsButton.Opacity(opacity);
++}
++
++void EnsurePopupLyricsLoop();
++
++void LayoutPopupLyrics(double artWidth, double artHeight, double finalWidth, double finalHeight) {
++    if (!g_popupLyricsHost || !g_popupLyricsPanel || !g_popupLyricsScale) return;
++    if (!PopupLyricsFeatureOn()) {
++        g_popupLyricsHost.Visibility(Visibility::Collapsed);
++        if (g_popupLyricsCover) g_popupLyricsCover.Opacity(0.0);
++        return;
++    }
++    finalWidth = std::max(1.0, finalWidth);
++    finalHeight = std::max(1.0, finalHeight);
++    g_popupLyricsFinalWidth = finalWidth;
++    g_popupLyricsFinalHeight = finalHeight;
++    SetElementSizeIfChanged(g_popupLyricsHost, finalWidth, finalHeight);
++    ApplyElementClip(g_popupLyricsHost, finalWidth, finalHeight);
++    g_popupLyricsScale.ScaleX(artWidth / finalWidth);
++    g_popupLyricsScale.ScaleY(artHeight / finalHeight);
++    double textWidth = std::max(1.0, finalWidth - kPopupLyricsPad * 2.0);
++    if (!(std::fabs(g_popupLyricsPanel.Width() - textWidth) <= 0.5)) {
++        g_popupLyricsPanel.Width(textWidth);
++        g_popupLyricsCentersValid = false;
++    }
++    controls::Canvas::SetLeft(g_popupLyricsPanel, kPopupLyricsPad);
++    controls::Canvas::SetTop(g_popupLyricsPanel, 0.0);
++    if (g_popupLyricsViewOn && g_expanded) EnsurePopupLyricsLoop();
++}
++
++// Rebuilds the line list when the track or its lyrics change. Returns whether
++// the playing track has synced lyrics.
++bool SyncPopupLyricsLines(std::wstring const& key) {
++    uint64_t revision = lyrics::g_revision.load();
++    if (key == g_popupLyricsKey && revision == g_popupLyricsRevision) {
++        return !g_popupLyricsLines.empty();
++    }
++    std::vector<lyrics::Line> lines;
++    lyrics::LinesFor(key, lines);
++    g_popupLyricsRevision = revision;
++    bool same = key == g_popupLyricsKey && lines.size() == g_popupLyricsLines.size() &&
++        std::equal(lines.begin(), lines.end(), g_popupLyricsLines.begin(),
++                   [](lyrics::Line const& a, lyrics::Line const& b) {
++                       return a.timeMs == b.timeMs && a.text == b.text;
++                   });
++    g_popupLyricsKey = key;
++    if (same) return !g_popupLyricsLines.empty();
++    g_popupLyricsLines = std::move(lines);
++    g_popupLyricsLineOpacity.assign(g_popupLyricsLines.size(), kPopupLyricsDimOpacity);
++    g_popupLyricsCenters.clear();
++    g_popupLyricsCentersValid = false;
++    g_popupLyricsIndex = -2;
++    g_popupLyricsSnap = true;
++    g_popupLyricsManual = 0.0;
++    if (g_popupLyricsPanel) {
++        auto children = g_popupLyricsPanel.Children();
++        children.Clear();
++        for (auto const& line : g_popupLyricsLines) {
++            TextBlock block;
++            block.Text(line.text.empty() ? winrt::hstring(L"\u266A") : winrt::hstring(line.text));
++            block.TextWrapping(xaml::TextWrapping::Wrap);
++            block.TextAlignment(xaml::TextAlignment::Center);
++            block.FontFamily(mediax::FontFamily(L"Segoe UI Variable Display"));
++            block.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
++            block.FontSize(kPopupLyricsFontSize);
++            block.Foreground(Brush(Color(0xFF, 0xFF, 0xFF, 0xFF)));
++            block.Margin({0.0, 0.0, 0.0, kPopupLyricsLineGap});
++            block.Opacity(kPopupLyricsDimOpacity);
++            block.IsHitTestVisible(false);
++            children.Append(block);
++        }
++        if (g_popupLyricsScroll) g_popupLyricsScroll.Y(0.0);
++        g_popupLyricsOffset = 0.0;
++    }
++    return !g_popupLyricsLines.empty();
++}
++
++// Vertical centre of every line inside the panel, once layout has measured them.
++bool ComputePopupLyricsCenters() {
++    if (g_popupLyricsCentersValid) return true;
++    if (!g_popupLyricsPanel) return false;
++    auto children = g_popupLyricsPanel.Children();
++    uint32_t count = children.Size();
++    if (count != g_popupLyricsLines.size() || count == 0) return false;
++    std::vector<double> centers;
++    centers.reserve(count);
++    double y = 0.0;
++    for (uint32_t i = 0; i < count; ++i) {
++        auto element = children.GetAt(i).try_as<FrameworkElement>();
++        double height = element ? element.ActualHeight() : 0.0;
++        if (height <= 0.0) return false;  // not measured yet
++        centers.push_back(y + height * 0.5);
++        y += height + kPopupLyricsLineGap;
++    }
++    g_popupLyricsCenters = std::move(centers);
++    g_popupLyricsCentersValid = true;
++    return true;
++}
++
++void ApplyPopupLyricsProgress() {
++    if (std::fabs(g_popupLyricsAppliedProgress - g_popupLyricsProgress) < 0.0005) return;
++    g_popupLyricsAppliedProgress = g_popupLyricsProgress;
++    if (g_popupLyricsCover) g_popupLyricsCover.Opacity(g_popupLyricsProgress);
++    if (g_popupLyricsHost) {
++        g_popupLyricsHost.Opacity(g_popupLyricsProgress);
++        g_popupLyricsHost.Visibility(g_popupLyricsProgress > 0.0 ? Visibility::Visible
++                                                                  : Visibility::Collapsed);
++    }
++}
++
++// One frame of the lyrics view. Returns whether it should keep running.
++bool StepPopupLyrics(double dt) {
++    std::wstring key;
++    int64_t positionMs = 0;
++    bool available = PopupLyricsFeatureOn() &&
++                     lyrics::CurrentTrackPosition(key, positionMs) &&
++                     SyncPopupLyricsLines(key);
++    SetPopupLyricsAvailable(available);
++    double target = available && g_popupLyricsViewOn ? 1.0 : 0.0;
++    g_popupLyricsProgress += (target - g_popupLyricsProgress) * (1.0 - std::exp(-dt * 10.0));
++    if (std::fabs(target - g_popupLyricsProgress) < 0.004) g_popupLyricsProgress = target;
++    ApplyPopupLyricsProgress();
++    if (g_popupLyricsProgress <= 0.0) return target > 0.0;
++    if (!available) return true;  // fading out
++
++    int index = lyrics::LineIndexAt(g_popupLyricsLines, positionMs);
++    g_popupLyricsIndex = index;
++
++    // Brighten the sung line, dim the rest. Only lines still moving are touched.
++    if (g_popupLyricsPanel) {
++        auto children = g_popupLyricsPanel.Children();
++        double k = 1.0 - std::exp(-dt * 10.0);
++        size_t count = std::min<size_t>(children.Size(), g_popupLyricsLineOpacity.size());
++        for (size_t i = 0; i < count; ++i) {
++            double want = static_cast<int>(i) == index ? 1.0 : kPopupLyricsDimOpacity;
++            double& current = g_popupLyricsLineOpacity[i];
++            if (current == want) continue;
++            current += (want - current) * k;
++            if (std::fabs(want - current) < 0.004) current = want;
++            if (auto element = children.GetAt(static_cast<uint32_t>(i)).try_as<UIElement>()) {
++                element.Opacity(current);
++            }
++        }
++    }
++
++    if (ComputePopupLyricsCenters() && !g_popupLyricsCenters.empty() && g_popupLyricsScroll) {
++        double anchor = g_popupLyricsFinalHeight * kPopupLyricsAnchor;
++        size_t at = static_cast<size_t>(std::clamp(index, 0, static_cast<int>(g_popupLyricsCenters.size()) - 1));
++        double automatic = g_popupLyricsCenters[at] - anchor;
++        if (std::chrono::steady_clock::now() >= g_popupLyricsManualUntil) g_popupLyricsManual = 0.0;
++        double lowest = g_popupLyricsCenters.front() - anchor;
++        double highest = g_popupLyricsCenters.back() - anchor;
++        double wanted = std::clamp(automatic + g_popupLyricsManual, lowest, highest);
++        g_popupLyricsManual = wanted - automatic;
++        if (g_popupLyricsSnap) {
++            g_popupLyricsOffset = wanted;
++            g_popupLyricsSnap = false;
++        } else {
++            g_popupLyricsOffset += (wanted - g_popupLyricsOffset) * (1.0 - std::exp(-dt * 7.0));
++            if (std::fabs(wanted - g_popupLyricsOffset) < 0.05) g_popupLyricsOffset = wanted;
++        }
++        if (std::fabs(g_popupLyricsScroll.Y() + g_popupLyricsOffset) > 0.01) {
++            g_popupLyricsScroll.Y(-g_popupLyricsOffset);
++        }
++    }
++    return true;
++}
++
++void StopPopupLyricsLoop() {
++    if (!g_popupLyricsHooked) return;
++    try { mediax::CompositionTarget::Rendering(g_popupLyricsToken); } catch (...) {}
++    g_popupLyricsHooked = false;
++}
++
++void OnPopupLyricsRendering(winrt::Windows::Foundation::IInspectable const&,
++                            winrt::Windows::Foundation::IInspectable const&) {
++    try {
++        if (g_unloading || !g_popupLyricsHost || !g_expandedPopup || !g_expanded) {
++            StopPopupLyricsLoop();
++            return;
++        }
++        auto now = std::chrono::steady_clock::now();
++        double dt = g_popupLyricsLastFrame.time_since_epoch().count() == 0 ? 1.0 / 60.0
++            : std::chrono::duration<double>(now - g_popupLyricsLastFrame).count();
++        g_popupLyricsLastFrame = now;
++        dt = Clamp(dt, 0.0, 0.05);
++        if (!StepPopupLyrics(dt)) StopPopupLyricsLoop();
++    } catch (...) {
++        StopPopupLyricsLoop();
++    }
++}
++
++void EnsurePopupLyricsLoop() {
++    if (g_popupLyricsHooked || !g_popupLyricsHost || g_unloading) return;
++    try {
++        g_popupLyricsLastFrame = {};
++        g_popupLyricsToken = mediax::CompositionTarget::Rendering(OnPopupLyricsRendering);
++        g_popupLyricsHooked = true;
++    } catch (...) {}
++}
++
++void TogglePopupLyricsView() {
++    if (!PopupLyricsFeatureOn() || !g_popupLyricsAvailable) return;
++    g_popupLyricsViewOn = !g_popupLyricsViewOn;
++    Wh_SetIntValue(L"PopupLyricsViewOn", g_popupLyricsViewOn ? 1 : 0);
++    g_popupLyricsManual = 0.0;
++    g_popupLyricsSnap = true;  // open on the current line, not mid-scroll
++    StylePopupLyricsButton();
++    EnsurePopupLyricsLoop();
++}
++
++void ScrollPopupLyrics(double wheelDelta) {
++    if (g_popupLyricsProgress <= 0.0) return;
++    // One notch (120) moves about two lines.
++    g_popupLyricsManual -= wheelDelta / 120.0 * 54.0;
++    g_popupLyricsManualUntil = std::chrono::steady_clock::now() +
++        std::chrono::milliseconds(static_cast<int>(kPopupLyricsManualHoldSec * 1000));
++    EnsurePopupLyricsLoop();
++}
++
++// Called by the lyrics timer while the view isn't animating: keeps the button's
++// enabled look current and wakes the view when lyrics arrive.
++void UpdatePopupLyricsIdle() {
++    if (!g_popupLyricsHost || g_popupLyricsHooked || !g_expanded || !g_expandedPopup) return;
++    try {
++        std::wstring key;
++        int64_t positionMs = 0;
++        bool available = PopupLyricsFeatureOn() &&
++                         lyrics::CurrentTrackPosition(key, positionMs) &&
++                         SyncPopupLyricsLines(key);
++        SetPopupLyricsAvailable(available);
++        if (g_popupLyricsViewOn && (available || g_popupLyricsProgress > 0.0)) EnsurePopupLyricsLoop();
++    } catch (...) {}
++}
++
++void ResetPopupLyricsState() {
++    StopPopupLyricsLoop();
++    g_popupLyricsCover = nullptr;
++    g_popupLyricsHost = nullptr;
++    g_popupLyricsPanel = nullptr;
++    g_popupLyricsScroll = nullptr;
++    g_popupLyricsScale = nullptr;
++    g_popupLyricsButton = nullptr;
++    g_popupLyricsAvailable = false;
++    g_popupLyricsButtonHover = false;
++    g_popupLyricsButtonPressed = false;
++    g_popupLyricsCentersValid = false;
++    g_popupLyricsProgress = 0.0;
++    g_popupLyricsAppliedProgress = -1.0;
++    g_popupLyricsOffset = 0.0;
++    g_popupLyricsManual = 0.0;
++    g_popupLyricsSnap = true;
++    g_popupLyricsKey.clear();
++    g_popupLyricsRevision = UINT64_MAX;
++    g_popupLyricsLines.clear();
++    g_popupLyricsLineOpacity.clear();
++    g_popupLyricsCenters.clear();
++    g_popupLyricsIndex = -2;
++}
++
++// ── Audio bars in the island ─────────────────────────────────────────────────
++// Classic bars from Dynamic Island for Windows (MIT), drawn as XAML rectangles
++// after the track text. On a track change they collapse to dots and spring back
++// as a ripple running in the skip direction.
++constexpr double kSpectrumTrackChangeSec = 1.15;
++[[clang::no_destroy]] std::vector<shapes::Rectangle> g_spectrumBars;
++// Same colours as the expanded player's progress bar, from the album accent:
++// the cleaned accent at the bottom of each bar, the vivid tone at the top.
++[[clang::no_destroy]] mediax::LinearGradientBrush g_spectrumBrush = nullptr;
++[[clang::no_destroy]] mediax::GradientStop g_spectrumStopBottom = nullptr;
++[[clang::no_destroy]] mediax::GradientStop g_spectrumStopTop = nullptr;
++winrt::Windows::UI::Color g_spectrumColorBottom{}, g_spectrumColorTop{};
++winrt::Windows::UI::Color g_spectrumTargetBottom{}, g_spectrumTargetTop{};
++winrt::Windows::UI::Color g_spectrumAccentSource{};
++bool g_spectrumAccentKnown = false;
++bool g_spectrumAccentDark = false;
++[[clang::no_destroy]] std::vector<double> g_spectrumShown;    // displayed level per bar
++[[clang::no_destroy]] std::vector<double> g_spectrumHeights;  // last applied height per bar
++[[clang::no_destroy]] std::vector<double> g_spectrumOpacity;  // last applied opacity per bar
++double g_spectrumBarHeight = 0.0;
++bool g_spectrumHooked = false;
++winrt::event_token g_spectrumToken{};
++std::chrono::steady_clock::time_point g_spectrumLastFrame{};
++[[clang::no_destroy]] std::wstring g_spectrumTrackKey;
++std::chrono::steady_clock::time_point g_spectrumChangeStart{};
++bool g_spectrumChangeActive = false;
++double g_spectrumChangeDirection = 1.0;
++
++int SpectrumBarCount() {
++    return std::min(SpectrumBarCountSetting(), spectrum::kMaxBars);
++}
++
++void BuildSpectrumBars() {
++    g_spectrumBars.clear();
++    g_spectrumShown.clear();
++    g_spectrumHeights.clear();
++    g_spectrumOpacity.clear();
++    if (!g_spectrumHost) return;
++    auto children = g_spectrumHost.Children();
++    children.Clear();
++    int count = SpectrumBarCount();
++    double height = std::max(8.0, std::round(g_layout.artSize * 0.62));
++    g_spectrumBarHeight = height;
++    g_spectrumHost.Width(SpectrumBarsWidth());
++    g_spectrumHost.Height(height);
++    g_spectrumHost.Margin({kSpectrumMarginLeft, 0.0, kSpectrumMarginRight, 0.0});
++    if (!g_spectrumBrush) {
++        g_spectrumBrush = mediax::LinearGradientBrush();
++        g_spectrumBrush.StartPoint({0.5f, 1.0f});
++        g_spectrumBrush.EndPoint({0.5f, 0.0f});
++        g_spectrumStopBottom = mediax::GradientStop();
++        g_spectrumStopBottom.Offset(0.0);
++        g_spectrumStopTop = mediax::GradientStop();
++        g_spectrumStopTop.Offset(1.0);
++        g_spectrumBrush.GradientStops().Append(g_spectrumStopBottom);
++        g_spectrumBrush.GradientStops().Append(g_spectrumStopTop);
++        g_spectrumAccentKnown = false;
++    }
++    for (int i = 0; i < count; ++i) {
++        shapes::Rectangle bar;
++        bar.Width(kSpectrumBarWidth);
++        bar.Height(3.0);
++        bar.RadiusX(kSpectrumBarWidth * 0.5);
++        bar.RadiusY(kSpectrumBarWidth * 0.5);
++        bar.Fill(g_spectrumBrush);
++        bar.IsHitTestVisible(false);
++        bar.Opacity(0.5);
++        controls::Canvas::SetLeft(bar, i * (kSpectrumBarWidth + kSpectrumBarGap));
++        controls::Canvas::SetTop(bar, (height - 3.0) * 0.5);
++        children.Append(bar);
++        g_spectrumBars.push_back(bar);
++    }
++    g_spectrumShown.assign(count, 0.03);
++    g_spectrumHeights.assign(count, 3.0);
++    g_spectrumOpacity.assign(count, 0.5);
++}
++
++// Follows the album accent (and theme) like the progress bar does, easing to
++// the new colours on a track change. Returns whether the colour still moves.
++bool SyncSpectrumColor(double dt) {
++    if (!g_spectrumBrush || !g_spectrumStopBottom || !g_spectrumStopTop) return false;
++    std::shared_ptr<PreparedArtwork const> artwork;
++    {
++        std::lock_guard lock(g_mediaMutex);
++        artwork = g_media.preparedArtwork;
++    }
++    auto accent = artwork && artwork->accentValid ? artwork->accent : DefaultPopupAccentColor();
++    bool dark = IsDarkModeApprox();
++    bool first = !g_spectrumAccentKnown;
++    if (first || !(accent == g_spectrumAccentSource) || dark != g_spectrumAccentDark) {
++        g_spectrumAccentKnown = true;
++        g_spectrumAccentSource = accent;
++        g_spectrumAccentDark = dark;
++        g_accentOverride = accent;
++        try {
++            g_spectrumTargetBottom = PopupProgressCleanStartColor();
++            g_spectrumTargetTop = PopupProgressVividColor();
++        } catch (...) {}
++        g_accentOverride.reset();
++        g_spectrumTargetBottom.A = g_spectrumTargetTop.A = 0xFF;
++        if (first) {
++            g_spectrumColorBottom = g_spectrumTargetBottom;
++            g_spectrumColorTop = g_spectrumTargetTop;
++            g_spectrumStopBottom.Color(g_spectrumColorBottom);
++            g_spectrumStopTop.Color(g_spectrumColorTop);
++        }
++    }
++    bool settled = g_spectrumColorBottom == g_spectrumTargetBottom &&
++                   g_spectrumColorTop == g_spectrumTargetTop;
++    if (settled || dt <= 0.0) return !settled;
++    double k = 1.0 - std::exp(-dt * 6.0);
++    auto step = [&](winrt::Windows::UI::Color& current, winrt::Windows::UI::Color const& target) {
++        auto next = LerpColor(current, target, k);
++        // Rounding can stall a channel one step short: finish it.
++        if (next == current) next = target;
++        current = next;
++    };
++    step(g_spectrumColorBottom, g_spectrumTargetBottom);
++    step(g_spectrumColorTop, g_spectrumTargetTop);
++    g_spectrumStopBottom.Color(g_spectrumColorBottom);
++    g_spectrumStopTop.Color(g_spectrumColorTop);
++    return true;
++}
++
++bool SpectrumShouldShow(bool& playing) {
++    playing = false;
++    if (!g_settings.spectrumInIsland || !g_spectrumHost || !g_playerGrid || g_unloading) return false;
++    if (HideCompactTrackInfo()) return false;  // no text column to sit beside
++    if (g_spectrumDetails && g_spectrumDetails.Visibility() == Visibility::Visible) return false;
++    auto progress = SnapshotMediaProgress();
++    // Hold still under the expanded player; no capture while it's open.
++    playing = progress.hasSession && progress.isPlaying && !g_expanded;
++    return progress.hasSession;
++}
++
++float SpectrumSmooth(float x) {
++    x = std::clamp(x, 0.0f, 1.0f);
++    return x * x * (3.0f - 2.0f * x);
++}
++
++// One frame of the bars. Returns whether anything still moves.
++bool StepSpectrum(double dt) {
++    bool playing = false;
++    bool show = SpectrumShouldShow(playing);
++    spectrum::g_needed = show && playing;
++    if (!g_spectrumHost) return false;
++    auto visibility = show ? Visibility::Visible : Visibility::Collapsed;
++    if (g_spectrumHost.Visibility() != visibility) g_spectrumHost.Visibility(visibility);
++    if (!show || g_spectrumBars.empty()) return false;
++    bool colorMoving = SyncSpectrumColor(dt);
++
++    auto now = std::chrono::steady_clock::now();
++    std::wstring key;
++    {
++        std::lock_guard lock(g_mediaMutex);
++        key = lyrics::TrackKey(g_media.title, g_media.artist);
++    }
++    if (g_spectrumTrackKey.empty()) {
++        g_spectrumTrackKey = key;
++    } else if (key != g_spectrumTrackKey) {
++        g_spectrumTrackKey = key;
++        // Title and artist often change a few frames apart: one ripple for both.
++        bool justStarted = g_spectrumChangeActive &&
++                           now - g_spectrumChangeStart < std::chrono::milliseconds(350);
++        if (!justStarted) {
++            g_spectrumChangeStart = now;
++            g_spectrumChangeActive = true;
++            int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
++                                now.time_since_epoch()).count();
++            int direction = g_spectrumNavDirection.load();
++            bool recent = direction != 0 && nowMs - g_spectrumNavTimeMs.load() < 6000;
++            g_spectrumChangeDirection = recent && direction < 0 ? -1.0 : 1.0;
++        }
++    }
++    float t = -1.0f;
++    if (g_spectrumChangeActive) {
++        t = static_cast<float>(std::chrono::duration<double>(now - g_spectrumChangeStart).count() /
++                               kSpectrumTrackChangeSec);
++        if (t >= 1.0f) {
++            g_spectrumChangeActive = false;
++            t = -1.0f;
++        }
++    }
++
++    int count = static_cast<int>(g_spectrumBars.size());
++    float levels[spectrum::kMaxBars] = {};
++    if (playing) spectrum::Levels(levels, count);
++    double k = 1.0 - std::exp(-dt * (playing ? 40.0 : 10.0));
++    bool moving = playing || g_spectrumChangeActive || colorMoving;
++    double maxHeight = g_spectrumBarHeight;
++    for (int i = 0; i < count; ++i) {
++        double want = std::clamp(static_cast<double>(levels[i]), 0.03, 1.0);
++        double& amp = g_spectrumShown[i];
++        amp += (want - amp) * k;
++        if (std::fabs(want - amp) < 0.002) amp = want; else moving = true;
++        double height = std::max(3.0, amp * maxHeight);
++        double glow = 0.0;
++        if (t >= 0.0f && count > 1) {
++            float f = static_cast<float>(i) / static_cast<float>(count - 1);
++            if (g_spectrumChangeDirection < 0.0) f = 1.0f - f;
++            float u = (t - 0.34f * f) / 0.66f;
++            float scale = 1.0f;
++            if (u >= 0.0f && u < 0.22f) {
++                scale = 1.0f - SpectrumSmooth(u / 0.22f);
++            } else if (u >= 0.22f) {
++                float v = std::clamp((u - 0.22f) / 0.78f, 0.0f, 1.0f);
++                scale = 1.0f - std::exp(-5.5f * v) * std::cos(9.5f * v);
++                glow = std::exp(-6.0f * v);
++            }
++            height = std::max(2.0, height * std::clamp(static_cast<double>(scale), 0.0, 1.5));
++        }
++        auto& bar = g_spectrumBars[i];
++        if (std::fabs(height - g_spectrumHeights[i]) > 0.05) {
++            g_spectrumHeights[i] = height;
++            bar.Height(height);
++            controls::Canvas::SetTop(bar, (maxHeight - height) * 0.5);
++        }
++        double opacity = std::clamp(0.45 + 0.5 * amp + 0.35 * glow, 0.0, 1.0);
++        if (std::fabs(opacity - g_spectrumOpacity[i]) > 0.005) {
++            g_spectrumOpacity[i] = opacity;
++            bar.Opacity(opacity);
++        }
++    }
++    return moving;
++}
++
++void StopSpectrumLoop() {
++    if (!g_spectrumHooked) return;
++    try { mediax::CompositionTarget::Rendering(g_spectrumToken); } catch (...) {}
++    g_spectrumHooked = false;
++}
++
++void OnSpectrumRendering(winrt::Windows::Foundation::IInspectable const&,
++                         winrt::Windows::Foundation::IInspectable const&) {
++    try {
++        auto now = std::chrono::steady_clock::now();
++        double dt = g_spectrumLastFrame.time_since_epoch().count() == 0 ? 1.0 / 60.0
++            : std::chrono::duration<double>(now - g_spectrumLastFrame).count();
++        g_spectrumLastFrame = now;
++        dt = Clamp(dt, 0.0, 0.05);
++        if (!StepSpectrum(dt)) StopSpectrumLoop();
++    } catch (...) {
++        StopSpectrumLoop();
++    }
++}
++
++void EnsureSpectrumLoop() {
++    if (g_spectrumHooked || !g_spectrumHost || g_unloading) return;
++    try {
++        g_spectrumLastFrame = {};
++        g_spectrumToken = mediax::CompositionTarget::Rendering(OnSpectrumRendering);
++        g_spectrumHooked = true;
++    } catch (...) {}
++}
++
++// From the lyrics/extras timer: shows or hides the bars and wakes the
++// animation when playback starts.
++void UpdateSpectrumIdle() {
++    if (g_spectrumHooked) return;
++    try {
++        if (StepSpectrum(0.0)) EnsureSpectrumLoop();
++    } catch (...) {}
++}
++
++void ResetSpectrumUi() {
++    StopSpectrumLoop();
++    spectrum::g_needed = false;
++    g_spectrumBars.clear();
++    g_spectrumShown.clear();
++    g_spectrumHeights.clear();
++    g_spectrumOpacity.clear();
++    g_spectrumHost = nullptr;
++    g_spectrumDetails = nullptr;
++    g_spectrumTrackKey.clear();
++    g_spectrumChangeActive = false;
++}
++
++
++// ── Album-colour background and progress fill ───────────────────────────────
++// Like plasmusic-toolbar: the island takes the album's main colour (darkened in
++// dark mode, lightened in light mode, so the text keeps its contrast) and can
++// fill from left to right with the track's progress.
++winrt::Windows::UI::Color g_albumTintTarget{};
++bool g_albumTintKnown = false;
++[[clang::no_destroy]] winrt::Windows::UI::Xaml::Media::Animation::Storyboard g_albumTintStoryboard{nullptr};
++[[clang::no_destroy]] winrt::Windows::UI::Xaml::Media::Animation::Storyboard g_albumTintFadeStoryboard{nullptr};
++double g_albumTintOpacityTarget = 0.0;
++double g_albumFillScaleApplied = -1.0;
++double g_albumFillOpacityApplied = -1.0;
++
++// Eases the tint to a new colour over about half a second.
++void AnimateAlbumTintColor(winrt::Windows::UI::Color const& from, winrt::Windows::UI::Color const& to) {
++    namespace animation = winrt::Windows::UI::Xaml::Media::Animation;
++    try {
++        if (g_albumTintStoryboard) g_albumTintStoryboard.Stop();
++        g_albumTintBrush.Color(to);  // the value it settles on
++        animation::ColorAnimationUsingKeyFrames blend;
++        blend.EnableDependentAnimation(true);
++        animation::DiscreteColorKeyFrame start;
++        start.KeyTime(animation::KeyTimeHelper::FromTimeSpan(std::chrono::milliseconds(0)));
++        start.Value(from);
++        animation::EasingColorKeyFrame end;
++        end.KeyTime(animation::KeyTimeHelper::FromTimeSpan(std::chrono::milliseconds(480)));
++        end.Value(to);
++        animation::CubicEase ease;
++        ease.EasingMode(animation::EasingMode::EaseInOut);
++        end.EasingFunction(ease);
++        blend.KeyFrames().Append(start);
++        blend.KeyFrames().Append(end);
++        animation::Storyboard::SetTarget(blend, g_albumTintBrush);
++        animation::Storyboard::SetTargetProperty(blend, L"Color");
++        animation::Storyboard storyboard;
++        storyboard.Children().Append(blend);
++        g_albumTintStoryboard = storyboard;
++        storyboard.Begin();
++    } catch (...) {
++        g_albumTintBrush.Color(to);
++    }
++}
++
++// Fades the tint layer in or out.
++void AnimateAlbumTintOpacity(double to) {
++    namespace animation = winrt::Windows::UI::Xaml::Media::Animation;
++    if (std::fabs(to - g_albumTintOpacityTarget) < 0.001) return;
++    double from = g_albumTintLayer.Opacity();
++    g_albumTintOpacityTarget = to;
++    try {
++        if (g_albumTintFadeStoryboard) g_albumTintFadeStoryboard.Stop();
++        g_albumTintLayer.Opacity(to);
++        animation::DoubleAnimationUsingKeyFrames fade;
++        animation::DiscreteDoubleKeyFrame start;
++        start.KeyTime(animation::KeyTimeHelper::FromTimeSpan(std::chrono::milliseconds(0)));
++        start.Value(from);
++        animation::LinearDoubleKeyFrame end;
++        end.KeyTime(animation::KeyTimeHelper::FromTimeSpan(std::chrono::milliseconds(360)));
++        end.Value(to);
++        fade.KeyFrames().Append(start);
++        fade.KeyFrames().Append(end);
++        animation::Storyboard::SetTarget(fade, g_albumTintLayer);
++        animation::Storyboard::SetTargetProperty(fade, L"Opacity");
++        animation::Storyboard storyboard;
++        storyboard.Children().Append(fade);
++        g_albumTintFadeStoryboard = storyboard;
++        storyboard.Begin();
++    } catch (...) {
++        g_albumTintLayer.Opacity(to);
++    }
++}
++
++winrt::Windows::UI::Color AlbumFillForeground() {
++    if (g_compactTitleText) {
++        try {
++            if (auto solid = g_compactTitleText.Foreground().try_as<mediax::SolidColorBrush>()) {
++                auto color = solid.Color();
++                color.A = 0xFF;
++                return color;
++            }
++        } catch (...) {}
++    }
++    return IsDarkModeApprox() ? Color(0xFF, 0xFF, 0xFF, 0xFF) : Color(0xFF, 0x00, 0x00, 0x00);
++}
++
++void UpdateAlbumFill() {
++    if (!g_albumFillClip || g_unloading) return;
++    std::shared_ptr<PreparedArtwork const> artwork;
++    bool hasSession = false;
++    {
++        std::lock_guard lock(g_mediaMutex);
++        artwork = g_media.preparedArtwork;
++        hasSession = g_media.hasSession;
++    }
++
++    if (g_albumTintLayer && g_albumTintBrush) {
++        bool on = g_settings.albumTintStrength > 0 && hasSession && artwork && artwork->accentValid;
++        if (on) {
++            bool dark = IsDarkModeApprox();
++            auto target = dark ? LerpColor(artwork->accent, Color(0xFF, 0x00, 0x00, 0x00), 0.50)
++                               : LerpColor(artwork->accent, Color(0xFF, 0xFF, 0xFF, 0xFF), 0.55);
++            target.A = 0xFF;
++            if (!g_albumTintKnown || !(target == g_albumTintTarget)) {
++                bool visible = g_albumTintKnown && g_albumTintOpacityTarget > 0.001;
++                auto from = g_albumTintTarget;
++                g_albumTintTarget = target;
++                g_albumTintKnown = true;
++                if (visible) {
++                    AnimateAlbumTintColor(from, target);
++                } else {
++                    g_albumTintBrush.Color(target);
++                }
++            }
++        }
++        AnimateAlbumTintOpacity(on ? g_settings.albumTintStrength / 100.0 : 0.0);
++    }
++
++    if (g_albumProgressFill && g_albumProgressScale && g_albumProgressBrush) {
++        auto progress = SnapshotMediaProgress();
++        bool on = g_settings.progressFill && progress.hasSession && progress.durationTicks > 0;
++        double fraction = 0.0;
++        if (on) {
++            int64_t position = MediaPositionAt(progress, std::chrono::steady_clock::now());
++            fraction = Clamp(static_cast<double>(position) / static_cast<double>(progress.durationTicks),
++                             0.0, 1.0);
++        }
++        double opacity = on ? (progress.isPlaying ? 0.15 : 0.07) : 0.0;
++        if (std::fabs(fraction - g_albumFillScaleApplied) > 0.0005) {
++            g_albumFillScaleApplied = fraction;
++            g_albumProgressScale.ScaleX(fraction);
++        }
++        if (std::fabs(opacity - g_albumFillOpacityApplied) > 0.001) {
++            g_albumFillOpacityApplied = opacity;
++            g_albumProgressFill.Opacity(opacity);
++        }
++        if (on) {
++            auto color = AlbumFillForeground();
++            if (!(color == g_albumProgressBrush.Color())) g_albumProgressBrush.Color(color);
++        }
++    }
++}
++
++void ResetAlbumFill() {
++    try {
++        if (g_albumTintStoryboard) g_albumTintStoryboard.Stop();
++        if (g_albumTintFadeStoryboard) g_albumTintFadeStoryboard.Stop();
++    } catch (...) {}
++    g_albumTintStoryboard = nullptr;
++    g_albumTintFadeStoryboard = nullptr;
++    g_albumFillClip = nullptr;
++    g_albumTintLayer = nullptr;
++    g_albumTintBrush = nullptr;
++    g_albumProgressFill = nullptr;
++    g_albumProgressBrush = nullptr;
++    g_albumProgressScale = nullptr;
++    g_albumTintKnown = false;
++    g_albumTintOpacityTarget = 0.0;
++    g_albumFillScaleApplied = -1.0;
++    g_albumFillOpacityApplied = -1.0;
++}
++
++
++constexpr UINT_PTR kLyricsTimerId = 0x494D4C59;
++constexpr UINT kLyricsTimerIntervalMs = 120;
++
++// The island's second line: the current lyric when one applies, else the artist.
++std::wstring CompactSecondLine(std::wstring const& artist, bool isPlaying) {
++    std::wstring line;
++    if (lyrics::CurrentLine(line)) return line;
++    return artist.empty() ? std::wstring(isPlaying ? L"Playing" : L"Paused") : artist;
++}
++
++// Swaps the island's second line when the lyric line changes, sliding the new
++// line in like a track change does.
++void UpdateCompactLyricLine() {
++    if (!g_playerGrid || !g_compactArtistText || g_expanded || g_unloading ||
++        !g_compactTextInitialized) {
++        return;
++    }
++    std::wstring artist;
++    bool isPlaying = false, hasSession = false;
++    {
++        std::lock_guard lock(g_mediaMutex);
++        artist = g_media.artist;
++        isPlaying = g_media.isPlaying;
++        hasSession = g_media.hasSession;
++    }
++    if (!hasSession) return;
++    std::wstring next = CompactSecondLine(artist, isPlaying);
++    if (next == g_compactLastArtist) return;
++    std::wstring previous = g_compactLastArtist;
++    g_compactArtistText.Text(winrt::hstring(next));
++    if (g_compactArtistScroll) g_compactArtistScroll->Restart();
++    g_compactLastArtist = next;
++    // Don't interrupt a track-change animation that's still running.
++    if (!g_compactTextRenderingHooked) {
++        StartCompactTrackTransition(g_compactLastTitle, previous, true, false);
++    }
++}
++
++void CALLBACK OnLyricsTimer(HWND, UINT, UINT_PTR, DWORD) {
++    try {
++        if (g_settings.lyricsInIsland) UpdateCompactLyricLine();
++        if (g_settings.lyricsInPlayer) UpdatePopupLyricsIdle();
++        if (g_settings.spectrumInIsland) UpdateSpectrumIdle();
++        if (g_settings.albumTintStrength > 0 || g_settings.progressFill) UpdateAlbumFill();
++    } catch (...) {}
++}
++
+ void StopTaskbarLayoutMonitor() {
+     StopFullscreenLocationWatch();
+     if (g_taskbarForegroundHook) {
+@@ -24981,6 +27989,7 @@
+         g_taskbarForegroundHook = nullptr;
+     }
+     if (g_taskbarLayoutTimerWindow) {
++        KillTimer(g_taskbarLayoutTimerWindow, kLyricsTimerId);
+         KillTimer(g_taskbarLayoutTimerWindow, kTaskbarLayoutMonitorTimerId);
+         g_taskbarLayoutTimerWindow = nullptr;
+     }
+@@ -25087,6 +28096,7 @@
+             GetTickCount64()-g_playerHandoffStarted > 700)
+             FinishCloseExpandedPopup(g_expandedPopup);
+         RefreshArtworkOrigins();
++        ResumeScrollingText();
+         RefreshIslandEnvironmentVisibility();
+         RepairExpandedPopupStateIfHidden();
+         auto playback = SnapshotMediaProgress();
+@@ -25112,6 +28122,23 @@
+         }
+         g_taskbarWnd = hwnd;
+ 
++        // A secondary taskbar can appear after startup or after a monitor is
++        // plugged in; move to it once it exists. Checked every ~3 seconds.
++        static int monitorCheckTick = 0;
++        if (g_targetMonitor.load() > 0 && !g_expanded && !g_popupClosing &&
++            ++monitorCheckTick >= 5) {
++            monitorCheckTick = 0;
++            HWND target = FindCurrentProcessTaskbarWnd();
++            if (target && target != hwnd &&
++                GetWindowThreadProcessId(target, nullptr) == GetCurrentThreadId() &&
++                GetTaskbarXamlRoot(target)) {
++                Wh_Log(L"moving island to the configured monitor's taskbar");
++                g_taskbarWnd = target;
++                if (!InjectIslandGrid()) RequestMediaRefresh();
++                return;
++            }
++        }
++
+         RefreshTaskbarEdge(hwnd);
+         bool taskbarDirectionChanged = g_injectedTaskbarEdge != g_taskbarEdge;
+         // The old tree can retain all its parents after Explorer replaces its island.
+@@ -25276,6 +28303,10 @@
+         return;
+     }
+     g_taskbarLayoutTimerWindow = hwnd;
++    if (g_settings.lyricsInIsland || g_settings.lyricsInPlayer || g_settings.spectrumInIsland ||
++        g_settings.albumTintStrength > 0 || g_settings.progressFill) {
++        SetTimer(hwnd, kLyricsTimerId, kLyricsTimerIntervalMs, OnLyricsTimer);
++    }
+     HWND foreground = GetForegroundWindow();
+     if (!IsArtworkInputWindow(foreground)) g_lastArtworkForeground = foreground;
+     if (g_settings.artworkWindowControl && !g_artworkMinimizeEvents)
+@@ -25357,9 +28388,7 @@
+         return bitmap;
+     };
+     std::wstring compactTitle = state.hasSession ? state.title : std::wstring(L"No media");
+-    std::wstring compactArtist = state.artist.empty()
+-                                     ? std::wstring(state.isPlaying ? L"Playing" : L"Paused")
+-                                     : state.artist;
++    std::wstring compactArtist = CompactSecondLine(state.artist, state.isPlaying);
+     uint64_t compactTextMediaHash = ThumbnailHash(visualThumbnailBytes);
+     bool compactWasInitialized = g_compactTextInitialized;
+     std::wstring compactOldTitle = g_compactLastTitle.empty() ? compactTitle : g_compactLastTitle;
+@@ -25374,8 +28403,9 @@
+         g_compactTitleText.Text(winrt::hstring(compactTitle));
+         if (g_compactScroll) g_compactScroll->Restart();
+     }
+-    if (g_compactArtistText) {
++    if (g_compactArtistText && g_compactArtistText.Text() != winrt::hstring(compactArtist)) {
+         g_compactArtistText.Text(winrt::hstring(compactArtist));
++        if (g_compactArtistScroll) g_compactArtistScroll->Restart();
+     }
+ 
+     if (!g_compactTextInitialized) {
+@@ -25668,6 +28698,12 @@
+                         if (g_popupXamlArt) {
+                             g_popupXamlArt.Source(nextArt);
+                         }
++                        if (g_popupLyricsCover) {
++                            g_popupLyricsCover.Source(
++                                g_settings.lyricsInPlayer && !g_settings.compact
++                                    ? MakePopupLyricsCoverSource(preparedArtwork->popupArtBitmap)
++                                    : nullptr);
++                        }
+                         if (g_popupXamlBackdropCover) {
+                             g_popupXamlBackdropCover.Source(
+                                 useBackdropCover ? nextBackdrop
+@@ -25746,6 +28782,7 @@
+     ClearDynamicTransportCompositionClip(g_playbackLamp);
+     g_playbackLamp = nullptr;
+     g_compactScroll.reset();
++    g_compactArtistScroll.reset();
+     g_popupScroll.reset();
+     g_traySizeChanged.revoke();
+     g_popupControls.clear();
+@@ -25819,6 +28856,7 @@
+     ClearDynamicTransportCompositionClip(g_playbackLamp);
+     g_playbackLamp = nullptr;
+     g_compactScroll.reset();
++    g_compactArtistScroll.reset();
+     g_popupScroll.reset();
+     ResetArtworkWindowControl();
+     g_islandControls.clear();
+@@ -25834,6 +28872,9 @@
+     try { ReleaseIslandAnchorSpace(); } catch (...) {}
+     g_islandPlacementAnchor = nullptr;
+     g_islandPlacementHost = nullptr;
++    ReleaseStartClusterReservation();
++    g_startClusterRepeater = nullptr;
++    g_startClusterRepeaterParent = nullptr;
+     g_islandBasePositionValid = false;
+ 
+     auto bestEffort = [](auto&& operation) noexcept {
+@@ -25900,9 +28941,11 @@
+         g_dynamicMainGlowRevealProgress = 0.0;
+         g_dynamicMainGlowBreathPhase = 0.0;
+         g_dynamicTransportLaunchPhase = false;
++        ResetSpectrumUi();
+         g_compactTitleText = nullptr;
+         g_compactArtistText = nullptr;
+         g_compactScroll.reset();
++        g_compactArtistScroll.reset();
+         g_compactTextHost = nullptr;
+         g_compactOutgoingTitleText = nullptr;
+         g_compactOutgoingArtistText = nullptr;
+@@ -25918,6 +28961,7 @@
+         g_dynamicTransportWashFade = nullptr;
+         g_sideTrackBase = nullptr;
+         g_compactProgress = nullptr;
++        ResetAlbumFill();
+         g_compactTextSliding = false;
+         g_compactTextInitialized = false;
+         g_compactLastTitle.clear();
+@@ -25991,9 +29035,11 @@
+     g_dynamicMainGlowRevealProgress = 0.0;
+     g_dynamicMainGlowBreathPhase = 0.0;
+     g_dynamicTransportLaunchPhase = false;
++    ResetSpectrumUi();
+     g_compactTitleText = nullptr;
+     g_compactArtistText = nullptr;
+     g_compactScroll.reset();
++    g_compactArtistScroll.reset();
+     g_compactTextHost = nullptr;
+     g_compactOutgoingTitleText = nullptr;
+     g_compactOutgoingArtistText = nullptr;
+@@ -26009,6 +29055,7 @@
+     g_dynamicTransportWashFade = nullptr;
+     g_sideTrackBase = nullptr;
+     g_compactProgress = nullptr;
++    ResetAlbumFill();
+     g_compactTextSliding = false;
+     g_compactTextInitialized = false;
+     g_compactLastTitle.clear();
+@@ -26054,7 +29101,11 @@
+ }
+ 
+ bool InjectIslandGrid() {
+-    HWND hwnd = g_taskbarWnd ? g_taskbarWnd.load() : FindCurrentProcessTaskbarWnd();
++    // Re-resolve every time so a changed Monitor setting takes effect.
++    HWND hwnd = FindCurrentProcessTaskbarWnd();
++    if (!hwnd || GetWindowThreadProcessId(hwnd, nullptr) != GetCurrentThreadId()) {
++        hwnd = g_taskbarWnd ? g_taskbarWnd.load() : nullptr;
++    }
+     if (!hwnd) {
+         Wh_Log(L"taskbar window not found");
+         return false;
+@@ -26165,6 +29216,7 @@
+     g_popupXamlThemeShadowDepth = -1;
+     g_popupXamlThemeShadowOpacity = -1;
+     g_popupXamlThemeButtonStyle.clear();
++    g_popupWindowsBlurFailed = false;
+     return visualOnlyChange;
+ }
+ 
+@@ -26259,6 +29311,11 @@
+          &CTaskBand_ITaskListWndSite_vftable},
+         {{L"public: virtual class std::shared_ptr<class TaskbarHost> __cdecl CTaskBand::GetTaskbarHost(void)const "},
+          &CTaskBand_GetTaskbarHost_Original},
++        // Optional: only needed to attach to a secondary monitor's taskbar.
++        {{L"const CSecondaryTaskBand::`vftable'{for `ITaskListWndSite'}"},
++         &CSecondaryTaskBand_ITaskListWndSite_vftable, nullptr, true},
++        {{L"public: virtual class std::shared_ptr<class TaskbarHost> __cdecl CSecondaryTaskBand::GetTaskbarHost(void)const "},
++         &CSecondaryTaskBand_GetTaskbarHost_Original, nullptr, true},
+         {{L"public: int __cdecl TaskbarHost::FrameHeight(void)const "},
+          &TaskbarHost_FrameHeight_Original},
+         {{L"public: void __cdecl std::_Ref_count_base::_Decref(void)"},
+@@ -26294,6 +29351,8 @@
+         return;
+     }
+     g_modActive = true;
++    lyrics::StartThread();
++    spectrum::StartThread();
+     g_taskbarWnd = FindCurrentProcessTaskbarWnd();
+     if (g_taskbarWnd) {
+         StartMediaThread();
+@@ -26313,6 +29372,8 @@
+     StopPopupOverlayWgcBorderlessAccessThread();
+     ReleasePopupOverlayWgcDeviceResources();
+     StopMediaThread();
++    lyrics::StopThread();
++    spectrum::StopThread();
+ 
+     bool teardownSucceeded =
+         !g_playerGrid && !g_expandedPopup && !g_popupXamlRoot;

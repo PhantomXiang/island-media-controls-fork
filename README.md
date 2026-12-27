@@ -57,7 +57,7 @@
 
 ### 授權條款
 
-本專案延續原版 `Island Media Controls` 採用 **MIT License**。
+本專案延續原版 `Island Media Controls` 採用 [**MIT License**](LICENSE)。
 
 ---
 
@@ -114,4 +114,4 @@ This is an unofficial fork of [Island Media Controls](https://windhawk.net/mods/
 
 ### License
 
-Licensed under the **MIT License**, following the upstream `Island Media Controls` mod.
+Licensed under the [**MIT License**](LICENSE), following the upstream `Island Media Controls` mod.

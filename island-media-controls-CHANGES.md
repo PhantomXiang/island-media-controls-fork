@@ -41,7 +41,7 @@ Use this document to carry the changes over to a newer upstream version.
 | `Main.Monitor` | `0` | 0 = primary; 1..16 = Nth monitor in `EnumDisplayMonitors` order |
 | `Main.ReserveStartSpace` | `true` | Keep taskbar room for the island (only with `taskbar_after_start`) |
 | `Main.ScrollType` | `loop` | `loop` = continuous loop, `ping_pong` = upstream's back and forth (only with `Main.ScrollLongTitles`) |
-| `Main.PlayerBlurMethod` | `screen_capture` | `screen_capture` = upstream; `windows_blur` = live blur drawn by Windows (section 4.14) |
+| `Main.PlayerBlurMethod` | `windows_blur` | `windows_blur` = live blur drawn by Windows (default, section 4.14); switch back to `screen_capture` for Liquid Glass edge distortion or custom blur strength |
 | `Advanced.IslandCornerRadius` | `8` | 0 = automatic pill; 1–28 px custom radius |
 | `AlbumColors.IslandTint` | `80` | Album-colour island background strength in % (0 = off) |
 | `AlbumColors.ProgressFill` | `true` | Fill the island left→right with track progress |
@@ -88,7 +88,7 @@ All other upstream defaults are unchanged. Because the id is new, settings from 
 ## 3. Shared infrastructure
 
 - **Compiler options:** `-lwinhttp` is appended to `// @compilerOptions`.
-- **Includes:** `<winhttp.h>`, `<mmdeviceapi.h>`, `<audioclient.h>`.
+- **Includes:** `<winhttp.h>`, `<mmdeviceapi.h>`, `<audioclient.h>`, `<winrt/Windows.UI.Xaml.Documents.h>`.
 - **`MediaState::album`:** a new field, filled from `props.AlbumTitle()` next to where upstream sets the title and artist. It's used for LRCLIB lookups.
 - **Extras timer:** `kLyricsTimerId` (0x494D4C59), every 120 ms.
   - **Set:** in `StartTaskbarLayoutMonitor` when any of lyrics (island or player), audio bars, album tint or progress fill is on.
@@ -100,7 +100,9 @@ All other upstream defaults are unchanged. Because the id is new, settings from 
 - **Globals must be `[[clang::no_destroy]]`:** Explorer can exit (for example at shutdown) without Windhawk calling `Wh_ModUninit`, and static destructors then run. A still-joinable `std::thread` calls `std::terminate`, and destroying a mutex or condition variable a worker is using is undefined, so Explorer crashes on exit and Windhawk reports instability. Upstream already follows this rule. Every new global with a destructor carries the attribute:
   - `lyrics::` `g_mutex`, `g_data`, `g_thread`, `g_wakeMutex`, `g_wakeCv`, and the cache's `g_dir`;
   - `spectrum::` `g_mutex`, `g_ring`, `g_thread`, `g_wakeMutex`, `g_wakeCv`;
-  - `g_popupLyricsKey`, `g_popupLyricsLines`, `g_popupLyricsLineOpacity`, `g_popupLyricsCenters`;
+  - `g_popupLyricsKey`, `g_popupLyricsLines`, `g_popupLyricsLineOpacity`, `g_popupLyricsWordVisuals`, `g_popupLyricsCenters`;
+  - `g_popupLyricsHostTapped`, `g_popupLyricsHostMoved`, `g_popupLyricsHostExited`;
+  - `g_compactLyricWords`, `g_compactLyricWordVisuals`;
   - `g_spectrumShown`, `g_spectrumHeights`, `g_spectrumOpacity`, `g_spectrumTrackKey`;
   - all new XAML element globals.
 - **`g_accentOverride`:** a `std::optional<Color>` declared next to `g_popupAccentColor`. While it's set, `PopupAccentColor()` returns it. That lets other UI reuse the progress bar's colour functions (`PopupProgressCleanStartColor`, `PopupProgressVividColor`) for a specific album accent.
@@ -110,6 +112,7 @@ All other upstream defaults are unchanged. Because the id is new, settings from 
 - **Teardown:** both island teardown paths in `RemoveIslandGridImpl` reset `g_compactArtistScroll` next to upstream's `g_compactScroll`, and call:
   - `ReleaseStartClusterReservation`
   - `ResetSpectrumUi`
+  - `ResetCompactLyricWordState`
   - `ResetAlbumFill`
 
   Both popup teardown paths (`ResetPopupXamlElementState`, `DestroyExpandedPopup`) call `ResetPopupLyricsState`.
@@ -176,9 +179,9 @@ g_layout.cornerRadius = g_settings.islandCornerRadius > 0
 **What:** the artist line shows the current lyric while playing, with ♪ for instrumental gaps. Before the first line, and for songs without synced lyrics, it shows the artist.
 
 **`namespace lyrics`** (adapted from *Dynamic Island for Windows*, MIT; credited in the source) contains:
-- **Data and threading:** `Line` and `Data`; `g_mutex`, `g_data` and `g_revision`; a worker thread with a condition variable; `g_activeRequest`, so `StopThread` can cancel an HTTP request in flight.
+- **Data and threading:** `Word`, `Line` and `Data`; `g_mutex`, `g_data` and `g_revision`; a worker thread with a condition variable; `g_activeRequest`, so `StopThread` can cancel an HTTP request in flight.
 - **HTTP:** `HttpGet` on `lrclib.net` over HTTPS. Timeouts are 5/5/6/8 s. The User-Agent is `IslandMediaControls-Windhawk/<version>`.
-- **Parsing:** `UrlEncode`/`Enc`, `JsonUnescape`, `JsonString`, `JsonNumber`, `SplitArray`, and a hand-written `ParseTimestamp` (not `swscanf`). `ParseLrc` handles several timestamps on one line.
+- **Parsing:** `UrlEncode`/`Enc`, `JsonUnescape`, `JsonString`, `JsonNumber`, `SplitArray`, and a hand-written `ParseTimestamp` (not `swscanf`). `ParseLrc` handles several timestamps on one line and inline Enhanced LRC `<mm:ss.xx>` word timestamps; `ParseLyricsfile` parses LRCLIB's YAML v1.0 `lyricsfile` word-sync payload with zero external dependencies. `FinalizeWordTimings` fills missing `end_ms` bounds and drops single-word arrays back to line-only mode.
 - **Matching helpers:**
   - `CleanTitle` drops "(feat. …)", "- Remastered", " | Channel" and similar.
   - `PrimaryArtist` turns "A, B", "A feat. B" or "A - Topic" into "A".
@@ -186,17 +189,18 @@ g_layout.cornerRadius = g_settings.islandCornerRadius > 0
 - **`Consider`** scores the candidates:
   - title must match;
   - length within 10 s;
-  - an artist mismatch is only accepted when the length is within **1 s** (likely a cover otherwise). Upstream Dynamic Island used 3 s.
+  - an artist mismatch is only accepted when the length is within **1 s** (likely a cover otherwise). Upstream Dynamic Island used 3 s;
+  - word-synced candidates get a `+8` tie-breaker bonus.
 - **`Fetch`** tries these in order:
   1. `/api/get` with title, artist, album and duration.
   2. `/api/get` with the cleaned title and artist.
   3. `/api/search?q=`.
   4. `/api/search?track_name=`.
 - **Worker loop:** `Publish` hands results to the UI, and `ThreadProc` runs the lookups. Network failures are retried after 15 s, doubling up to 240 s.
-- **UI helpers:** `CurrentLine(out, &fraction)`. The fraction drives panning of long lines: it starts at 15% of the line's time and ends at 85%.
+- **UI helpers:** `CurrentLineInfo(...)` and `CurrentLine(out, &fraction)`. The fraction drives panning of long lines (character-progress weighted for word-synced lines, or 15%→85% line-time fraction otherwise).
 
 **Island UI code**, after the namespace:
-- `CompactSecondLine` and `UpdateCompactLyricLine`. A lyric change slides in like a track change.
+- `WordHighlightProgress` (smoothstep Apple Music-style illumination), `CompactSecondLine`, `ApplyCompactArtistText`, `PaintCompactLyricWords`, `UpdateCompactLyricLine`, and `ResetCompactLyricWordState`. Word-synced lines render per-word `Documents::Run` elements with a 60 fps `CompositionTarget::Rendering` loop while playing and compact. A lyric change slides in like a track change.
 
 **Upstream hook:** `UpdatePlayerContents` uses `CompactSecondLine(...)` for the compact artist line.
 
@@ -218,9 +222,9 @@ g_layout.cornerRadius = g_settings.islandCornerRadius > 0
 
 ### 4.7 Full lyrics in the expanded player (`Lyrics.ShowInPlayer`)
 **What:**
-- A lyrics button (glyph `\uE8BD`, 32×32) sits at the right end of the controls row. Only this button toggles lyrics. Clicking the cover is upstream's "Control the source app from artwork" (`Behavior.ArtworkWindowControl`), also while lyrics are showing.
+- A lyrics button (glyph `\uE8BD`, 32×32) sits at the right end of the controls row. Only this button toggles lyrics. Clicking the cover when lyrics are hidden is upstream's "Control the source app from artwork" (`Behavior.ArtworkWindowControl`). While lyrics are showing, hovering over a lyric line underlines it and clicking jumps directly to that line's timestamp instead of opening the player.
 - The cover crossfades to a darkened, blurred copy of itself, keeping its rounded corners.
-- The lines are listed with the current one bright, kept at 42% of the height, and the rest dimmed.
+- The lines are listed with the current one bright (with Apple Music-style word-by-word highlight via `Documents::Run` when word-sync data is available), kept at 42% of the height, and the rest dimmed.
 - The mouse wheel scrolls; it returns to the current line after 3 s.
 - The open/closed choice is remembered in `PopupLyricsViewOn`.
 - Fullsize only.
@@ -238,7 +242,7 @@ g_layout.cornerRadius = g_settings.islandCornerRadius > 0
 
 **New code:**
 - `BuildPopupLyricsCoverBitmap`: averages down to 24×24, three box-blur passes, un-premultiplies, scales back up bilinearly, keeps the original alpha mask, and darkens to ×0.48.
-- `SyncPopupLyricsLines`, `ComputePopupLyricsCenters`, `StepPopupLyrics`, `OnPopupLyricsRendering`, `TogglePopupLyricsView`, `ScrollPopupLyrics`, `UpdatePopupLyricsIdle`, `ResetPopupLyricsState`.
+- `SyncPopupLyricsLines`, `ComputePopupLyricsCenters`, `StepPopupLyrics`, `OnPopupLyricsRendering`, `TogglePopupLyricsView`, `ScrollPopupLyrics`, `SeekToPopupLyricLine`, `PopupLyricsLineIndexAtHostY`, `SetPopupLyricsHoverIndex`, `UpdatePopupLyricsHover`, `ClearPopupLyricsHover`, `HandlePopupLyricsTap`, `UpdatePopupLyricsIdle`, `ResetPopupLyricsState`.
 - In `namespace lyrics`: `CurrentTrackPosition`, `LinesFor`, `LineIndexAt`.
 - `lyrics::Enabled()` returns `lyricsInIsland || lyricsInPlayer`.
 
@@ -249,12 +253,13 @@ g_layout.cornerRadius = g_settings.islandCornerRadius > 0
 - **Disk:** `namespace lyrics::disk`, one UTF-8 file per track at `<mod storage>\lyrics\<FNV-1a64 of track key>.lrc`.
   - **File format:**
     ```text
-    IMC-LYRICS 1
+    IMC-LYRICS 2
     key	<artist|title key>
     status	found|none
     saved	<unix seconds>
 
-    <ms>	<text>
+    <startMs>	<endMs>	<text>
+    	<wordStartMs>	<wordEndMs>	<wordText>
     …
     ```
     The fields are tab-separated. The key is checked on load, in case two tracks hash the same.
@@ -333,7 +338,7 @@ Modelled on plasmusic-toolbar.
 **After turning blur off:** restart Explorer once. `RestoreTaskbarBackdrop` can only clear the attribute if DWM let the mod read its previous state.
 
 ### 4.14 Player blur method (`Main.PlayerBlurMethod`)
-Upstream captures the screen, blurs it, and shows it in a separate overlay window behind the player. `windows_blur` replaces both with a `HostBackdropBrush` inside the player's own window.
+Upstream captures the screen, blurs it, and shows it in a separate overlay window behind the player. `windows_blur` (now the **fork default**) replaces both with a `HostBackdropBrush` inside the player's own window. Switch back to `screen_capture` if you want Liquid Glass edge distortion or custom blur-strength control.
 
 **New code:**
 - `PlayerWindowsBlur()`: the setting is on and this system hasn't rejected it.
@@ -389,7 +394,8 @@ Keep this order. Later blocks use earlier ones, and many are forward-declared ne
 - [ ] Corner radius setting works.
 - [ ] Island lyric line changes in sync, without the cover flashing. Long titles and artist names loop while playing and return to the start when paused.
 - [ ] Switching "Scrolling type" to "Back and forth" takes effect in the island and the expanded player.
-- [ ] Expanded player: the lyrics button toggles the blurred lyrics view. Clicking the cover brings the playing app forward and never toggles lyrics. The wheel scrolls, and the choice is remembered.
+- [ ] Expanded player: the lyrics button toggles the blurred lyrics view. When lyrics are hidden, clicking the cover brings the playing app forward. When lyrics are showing, hovering over a line underlines it, clicking seeks directly to that line without opening the player, the wheel scrolls, word-synced tracks highlight syllable-by-syllable, and the choice is remembered.
+- [ ] Island lyric line highlights word-by-word on word-synced tracks.
 - [ ] Log shows `lyrics: disk cache folder …`, and cache hits after replaying a song.
 - [ ] Audio bars move with the music, use the album colours and ripple on skip. Island width grows with the bar count when "Match taskbar thickness" is on.
 - [ ] Album tint and progress fill show, follow the rounded corners and change colour on track change.

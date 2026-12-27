@@ -17,11 +17,12 @@
 
 **This is an unofficial fork** of [Island Media Controls](https://windhawk.net/mods/island-media-controls) by usho, added following features:
 * Can be moved to the right side of system icons and auto reserve taskbar space so task icons won't be covered.
-* Support lyric display in both island and expanded player. Open the full lyrics with the lyrics button in the expanded player.
+* Support lyric display in both island and expanded player (with Apple Music-style word-by-word highlight when LRCLIB provides word-synced lyrics). Open the full lyrics with the lyrics button in the expanded player; hover underlines each line and clicking jumps to that timestamp instead of opening the player.
 * Support text auto scrolling for long song titles, artist names and lyric lines, as a continuous loop or back and forth.
 * Make island corner radius adjustable.
 * Add real-time audio bars in the island.
 * Colored island background and show track progress as island fill.
+* Default `Main.PlayerBlurMethod` to `Windows blur` (live, no screen capture, OBS/screenshot-friendly); switch back to `Screen capture` if you want Liquid Glass edge distortion or custom blur-strength control.
 
 ---
 
@@ -227,9 +228,9 @@ If the island is hidden, turn off **Playback and behavior → Hide when no media
     - "liquid_glass": "Liquid Glass"
     - "transparent": "Transparent"
     - "transparent_borderless": "Transparent borderless"
-  - PlayerBlurMethod: "screen_capture"
+  - PlayerBlurMethod: "windows_blur"
     $name: Player blur method
-    $description: How the expanded player blurs what's behind it. Applies to Acrylic glass, Liquid Glass and the transparent finishes. Windows blur is live and never captures the screen to draw it, and the player stays visible to screenshots and recordings. It drops Liquid Glass's edge distortion.
+    $description: How the expanded player blurs what's behind it. Applies to Acrylic glass, Liquid Glass and the transparent finishes. Windows blur (default) is live and never captures the screen to draw it, so the player stays visible to screenshots and recordings. Switch back to Screen capture if you want Liquid Glass edge distortion or custom blur-strength control.
     $options:
     - "screen_capture": "Screen capture"
     - "windows_blur": "Windows blur"
@@ -593,6 +594,7 @@ extern "C" HRESULT __stdcall CreateDirect3D11DeviceFromDXGIDevice(
 #include <winrt/Windows.UI.Xaml.Hosting.h>
 #include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
+#include <winrt/Windows.UI.Xaml.Documents.h>
 #include <winrt/Windows.UI.Xaml.Input.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
 #include <winrt/Windows.UI.Xaml.Media.Animation.h>
@@ -644,6 +646,7 @@ template<> inline constexpr winrt::guid winrt::impl::guid_v<IslandEffectInterop>
     0x2FC57384,0xA068,0x44D7,{0xA3,0x31,0x30,0x98,0x2F,0xCF,0x71,0x77}};
 namespace composition = winrt::Windows::UI::Composition;
 namespace controls = winrt::Windows::UI::Xaml::Controls;
+namespace documents = winrt::Windows::UI::Xaml::Documents;
 namespace input = winrt::Windows::UI::Xaml::Input;
 namespace mediax = winrt::Windows::UI::Xaml::Media;
 namespace imaging = winrt::Windows::UI::Xaml::Media::Imaging;
@@ -737,7 +740,7 @@ struct Settings {
     bool classicMorphScaleAnimation = true;
     std::wstring material = L"liquid_glass";
     bool allowScreenCapture = false;
-    bool playerWindowsBlur = false;
+    bool playerWindowsBlur = true;
 
     bool operator==(Settings const&) const = default;
 };
@@ -1656,12 +1659,20 @@ std::array<int, 11> g_popupPanelProjectionKey{};
 [[clang::no_destroy]] TranslateTransform g_popupLyricsScroll = nullptr;
 [[clang::no_destroy]] ScaleTransform g_popupLyricsScale = nullptr;
 [[clang::no_destroy]] Border g_popupLyricsButton = nullptr;
+[[clang::no_destroy]] UIElement::Tapped_revoker g_popupLyricsHostTapped;
+[[clang::no_destroy]] UIElement::PointerMoved_revoker g_popupLyricsHostMoved;
+[[clang::no_destroy]] UIElement::PointerExited_revoker g_popupLyricsHostExited;
 bool g_popupLyricsViewOn = false;  // the user's choice, remembered across sessions
 bool g_popupLyricsButtonHover = false;
 bool g_popupLyricsButtonPressed = false;
 bool g_popupLyricsCentersValid = false;
+int g_popupLyricsHoverIndex = -1;
 void TogglePopupLyricsView();
 void ScrollPopupLyrics(double wheelDelta);
+bool HandlePopupLyricsTap(double hostY);
+void UpdatePopupLyricsHover(double hostY);
+void ClearPopupLyricsHover();
+void SyncPopupLyricsHoverFromCursor();
 void StylePopupLyricsButton();
 void LayoutPopupLyrics(double artWidth, double artHeight, double finalWidth, double finalHeight);
 void PositionPopupLyricsButton(double right, double centerY, double opacity);
@@ -1816,13 +1827,19 @@ struct TitleScroller {
                 return;
             }
             if (copy) {
-                copy.Text(line.Text());
-                copy.FontSize(em);
-                copy.Height(line.Height());
-                copy.VerticalAlignment(line.VerticalAlignment());
-                copy.Margin({em*3.,0,0,0});
-                copy.Visibility(Visibility::Visible);
-                cycle=line.ActualWidth()+em*3.;
+                bool lyricMode = followsLyrics && CompactLyricScrollFraction(line) >= 0.0;
+                if (lyricMode) {
+                    copy.Visibility(Visibility::Collapsed);
+                    cycle = 0;
+                } else {
+                    copy.Text(line.Text());
+                    copy.FontSize(em);
+                    copy.Height(line.Height());
+                    copy.VerticalAlignment(line.VerticalAlignment());
+                    copy.Margin({em*3.,0,0,0});
+                    copy.Visibility(Visibility::Visible);
+                    cycle=line.ActualWidth()+em*3.;
+                }
             }
             mediax::RectangleGeometry bounds;
             bounds.Rect({0,0,float(width),float(h)});
@@ -3935,7 +3952,7 @@ Settings ReadSettings() {
     settings.allowScreenCapture =
         GetGroupedIntSetting(L"Main.AllowScreenCapture") != 0;
     settings.playerWindowsBlur =
-        GetStringSetting(L"Main.PlayerBlurMethod", L"screen_capture") == L"windows_blur";
+        GetStringSetting(L"Main.PlayerBlurMethod", L"windows_blur") == L"windows_blur";
     return settings;
 }
 
@@ -12693,6 +12710,29 @@ bool InitializePopupXamlHost(HWND hwnd) {
                 args.Handled(true);
             } catch (...) {}
         });
+        g_popupLyricsHostTapped = lyricsHost.Tapped(winrt::auto_revoke,
+            [](auto const& sender, input::TappedRoutedEventArgs const& args) {
+                try {
+                    if (auto element = sender.template try_as<UIElement>()) {
+                        auto p = args.GetPosition(element);
+                        if (HandlePopupLyricsTap(p.Y)) {
+                            args.Handled(true);
+                        }
+                    }
+                } catch (...) {}
+            });
+        g_popupLyricsHostMoved = lyricsHost.PointerMoved(winrt::auto_revoke,
+            [](auto const& sender, input::PointerRoutedEventArgs const& args) {
+                try {
+                    if (auto element = sender.template try_as<UIElement>()) {
+                        UpdatePopupLyricsHover(args.GetCurrentPoint(element).Position().Y);
+                    }
+                } catch (...) {}
+            });
+        g_popupLyricsHostExited = lyricsHost.PointerExited(winrt::auto_revoke,
+            [](auto const&, input::PointerRoutedEventArgs const&) {
+                try { ClearPopupLyricsHover(); } catch (...) {}
+            });
         artHost.Children().Append(lyricsHost);
         g_popupLyricsViewOn = Wh_GetIntValue(L"PopupLyricsViewOn", 0) != 0;
         Border artPointerRim;artPointerRim.IsHitTestVisible(false);artPointerRim.BorderThickness({1.1,1.1,1.1,1.1});artPointerRim.Opacity(0);
@@ -25894,9 +25934,20 @@ void WatchFullscreenLocation(HWND foreground) {
 // https://github.com/ramensoftware/windhawk-mods/blob/main/mods/dynamic-island-for-windows.wh.cpp
 namespace lyrics {
 
+struct Word {
+    int64_t startMs = 0;
+    int64_t endMs = 0;
+    std::wstring text;
+    bool operator==(Word const& o) const {
+        return startMs == o.startMs && endMs == o.endMs && text == o.text;
+    }
+};
+
 struct Line {
     int64_t timeMs = 0;
+    int64_t endMs = 0;
     std::wstring text;
+    std::vector<Word> words;
 };
 
 // What the worker last resolved. trackKey identifies the track it belongs to.
@@ -26188,7 +26239,51 @@ bool ParseTimestamp(std::wstring const& tag, int64_t* ms) {
     return true;
 }
 
-// Parses "[mm:ss.xx] text" lines. A line may carry several timestamps.
+bool HasWordSync(std::vector<Line> const& lines) {
+    for (auto const& line : lines) {
+        if (line.words.size() >= 2) return true;
+    }
+    return false;
+}
+
+void FinalizeWordTimings(std::vector<Line>& lines) {
+    std::stable_sort(lines.begin(), lines.end(),
+                     [](Line const& a, Line const& b) { return a.timeMs < b.timeMs; });
+    for (size_t i = 0; i < lines.size(); ++i) {
+        auto& line = lines[i];
+        if (line.words.size() < 2) {
+            line.words.clear();
+            continue;
+        }
+        std::stable_sort(line.words.begin(), line.words.end(),
+                         [](Word const& a, Word const& b) { return a.startMs < b.startMs; });
+        size_t n = line.words.size();
+        for (size_t j = 0; j < n; ++j) {
+            auto& w = line.words[j];
+            if (w.endMs <= w.startMs) {
+                if (j + 1 < n) {
+                    w.endMs = (line.words[j + 1].startMs > w.startMs)
+                        ? line.words[j + 1].startMs
+                        : (w.startMs + 80);
+                } else if (line.endMs > w.startMs) {
+                    w.endMs = line.endMs;
+                } else if (i + 1 < lines.size() && lines[i + 1].timeMs > w.startMs) {
+                    w.endMs = std::min(lines[i + 1].timeMs, w.startMs + 1500);
+                } else {
+                    w.endMs = w.startMs + 600;
+                }
+            }
+        }
+        if (line.text.empty()) {
+            std::wstring joined;
+            for (auto const& w : line.words) joined += w.text;
+            line.text = Trim(joined);
+        }
+    }
+}
+
+// Parses "[mm:ss.xx] text" lines (including Enhanced LRC inline "<mm:ss.xx>"
+// word timestamps). A line may carry several leading timestamps.
 std::vector<Line> ParseLrc(std::wstring const& text) {
     std::vector<Line> lines;
     size_t start = 0;
@@ -26208,11 +26303,321 @@ std::vector<Line> ParseLrc(std::wstring const& text) {
             pos = close + 1;
         }
         if (times.empty()) continue;
-        std::wstring lyric = Trim(line.substr(pos));
-        for (int64_t t : times) lines.push_back({t, lyric});
+
+        std::wstring lyricRaw = line.substr(pos);
+        while (!lyricRaw.empty() && (lyricRaw.back() == L'\r' || lyricRaw.back() == L'\n')) {
+            lyricRaw.pop_back();
+        }
+
+        // Scan for Enhanced LRC inline <mm:ss.xx> tags.
+        std::vector<Word> words;
+        bool hasWordTags = false;
+        int64_t lineEndMs = 0;
+        int64_t currentMs = times[0];
+        size_t chunkStart = 0;
+        size_t searchPos = 0;
+        auto pushChunk = [&](size_t from, size_t to, int64_t startMs) {
+            if (to <= from) return;
+            std::wstring chunk = lyricRaw.substr(from, to - from);
+            if (words.empty()) {
+                size_t firstNonWs = chunk.find_first_not_of(L" \t");
+                if (firstNonWs == std::wstring::npos) return;
+                if (firstNonWs > 0) chunk.erase(0, firstNonWs);
+            }
+            if (chunk.empty()) return;
+            words.push_back({startMs, 0, std::move(chunk)});
+        };
+        while (searchPos < lyricRaw.size()) {
+            size_t lt = lyricRaw.find(L'<', searchPos);
+            if (lt == std::wstring::npos) break;
+            size_t gt = lyricRaw.find(L'>', lt + 1);
+            if (gt == std::wstring::npos) break;
+            int64_t wMs = 0;
+            if (!ParseTimestamp(lyricRaw.substr(lt + 1, gt - lt - 1), &wMs)) {
+                // Not a timestamp tag; keep literal text and continue after '<'.
+                searchPos = lt + 1;
+                continue;
+            }
+            if (!hasWordTags) {
+                hasWordTags = true;
+                pushChunk(0, lt, times[0]);
+            } else {
+                pushChunk(chunkStart, lt, currentMs);
+            }
+            if (!words.empty() && words.back().endMs == 0 && wMs > words.back().startMs) {
+                words.back().endMs = wMs;
+            }
+            currentMs = wMs;
+            chunkStart = gt + 1;
+            searchPos = gt + 1;
+        }
+        if (hasWordTags) {
+            size_t trailingNonWs = lyricRaw.find_first_not_of(L" \t", chunkStart);
+            if (trailingNonWs != std::wstring::npos) {
+                pushChunk(chunkStart, lyricRaw.size(), currentMs);
+            } else if (!words.empty()) {
+                // Trailing <mm:ss.xx> acts as explicit end timestamp.
+                lineEndMs = currentMs;
+                if (words.back().endMs <= words.back().startMs && currentMs > words.back().startMs) {
+                    words.back().endMs = currentMs;
+                }
+            }
+            // Trim trailing whitespace on the last word.
+            while (!words.empty()) {
+                auto& last = words.back().text;
+                while (!last.empty() && (last.back() == L' ' || last.back() == L'\t')) {
+                    last.pop_back();
+                }
+                if (last.empty()) words.pop_back();
+                else break;
+            }
+            std::wstring plain;
+            for (auto const& w : words) plain += w.text;
+            plain = Trim(plain);
+            for (int64_t t : times) {
+                int64_t delta = t - times[0];
+                std::vector<Word> shifted;
+                if (words.size() >= 2) {
+                    shifted.reserve(words.size());
+                    for (auto const& w : words) {
+                        shifted.push_back({w.startMs + delta,
+                                           w.endMs > 0 ? w.endMs + delta : 0,
+                                           w.text});
+                    }
+                }
+                lines.push_back({t, lineEndMs > 0 ? lineEndMs + delta : 0, plain, std::move(shifted)});
+            }
+        } else {
+            std::wstring lyric = Trim(lyricRaw);
+            for (int64_t t : times) lines.push_back({t, 0, lyric, {}});
+        }
     }
-    std::stable_sort(lines.begin(), lines.end(),
-                     [](Line const& a, Line const& b) { return a.timeMs < b.timeMs; });
+    FinalizeWordTimings(lines);
+    return lines;
+}
+
+std::wstring UnquoteYamlScalar(std::wstring const& raw) {
+    std::wstring s = Trim(raw);
+    if (s.size() >= 2 && s.front() == L'\'' && s.back() == L'\'') {
+        std::wstring out;
+        out.reserve(s.size() - 2);
+        for (size_t i = 1; i + 1 < s.size(); ++i) {
+            if (s[i] == L'\'' && i + 2 < s.size() && s[i + 1] == L'\'') {
+                out.push_back(L'\'');
+                ++i;
+            } else {
+                out.push_back(s[i]);
+            }
+        }
+        return out;
+    }
+    if (s.size() >= 2 && s.front() == L'"' && s.back() == L'"') {
+        std::wstring out;
+        out.reserve(s.size() - 2);
+        for (size_t i = 1; i + 1 < s.size(); ++i) {
+            if (s[i] == L'\\' && i + 2 < s.size()) {
+                wchar_t next = s[++i];
+                switch (next) {
+                    case L'n': out.push_back(L'\n'); break;
+                    case L'r': out.push_back(L'\r'); break;
+                    case L't': out.push_back(L'\t'); break;
+                    case L'"': out.push_back(L'"'); break;
+                    case L'\\': out.push_back(L'\\'); break;
+                    case L'u':
+                        if (i + 4 < s.size() - 1) {
+                            unsigned long cp = 0;
+                            bool ok = true;
+                            for (size_t k = 1; k <= 4; ++k) {
+                                wchar_t h = s[i + k];
+                                cp <<= 4;
+                                if (h >= L'0' && h <= L'9') cp |= static_cast<unsigned long>(h - L'0');
+                                else if (h >= L'a' && h <= L'f') cp |= static_cast<unsigned long>(h - L'a' + 10);
+                                else if (h >= L'A' && h <= L'F') cp |= static_cast<unsigned long>(h - L'A' + 10);
+                                else { ok = false; break; }
+                            }
+                            if (ok) {
+                                out.push_back(static_cast<wchar_t>(cp));
+                                i += 4;
+                                break;
+                            }
+                        }
+                        out.push_back(L'u');
+                        break;
+                    default: out.push_back(next); break;
+                }
+            } else {
+                out.push_back(s[i]);
+            }
+        }
+        return out;
+    }
+    return s;
+}
+
+bool ParseInt64(std::wstring const& raw, int64_t* out) {
+    std::wstring s = Trim(raw);
+    if (s.empty()) return false;
+    size_t i = 0;
+    bool neg = false;
+    if (s[i] == L'-') { neg = true; ++i; }
+    if (i >= s.size()) return false;
+    int64_t val = 0;
+    for (; i < s.size(); ++i) {
+        if (s[i] < L'0' || s[i] > L'9') return false;
+        val = val * 10 + (s[i] - L'0');
+    }
+    *out = neg ? -val : val;
+    return true;
+}
+
+// Parses LRCLIB's Lyricsfile YAML v1.0 document (specifically the `lines:`
+// section with optional `words:` arrays). Zero external dependencies.
+std::vector<Line> ParseLyricsfile(std::wstring const& yaml) {
+    std::vector<Line> lines;
+    bool inLines = false;
+    bool hasLine = false;
+    bool lineHasStart = false;
+    int lineIndent = -1;
+    Line curLine;
+
+    bool inWords = false;
+    bool hasWord = false;
+    bool wordHasStart = false;
+    int wordIndent = -1;
+    Word curWord;
+
+    auto flushWord = [&] {
+        if (hasWord) {
+            if (wordHasStart && curWord.startMs >= 0 && !curWord.text.empty()) {
+                curLine.words.push_back(std::move(curWord));
+            }
+            curWord = {};
+            hasWord = false;
+            wordHasStart = false;
+        }
+    };
+    auto flushLine = [&] {
+        flushWord();
+        if (hasLine) {
+            if (lineHasStart && curLine.timeMs >= 0) {
+                lines.push_back(std::move(curLine));
+            }
+            curLine = {};
+            hasLine = false;
+            lineHasStart = false;
+            inWords = false;
+            wordIndent = -1;
+        }
+    };
+
+    auto splitKeyVal = [](std::wstring const& body, std::wstring& key, std::wstring& val) {
+        size_t colon = body.find(L':');
+        if (colon == std::wstring::npos) return false;
+        key = Trim(body.substr(0, colon));
+        val = colon + 1 < body.size() ? body.substr(colon + 1) : std::wstring{};
+        return !key.empty();
+    };
+    auto applyLineField = [&](std::wstring const& key, std::wstring const& val) {
+        if (key == L"text") {
+            curLine.text = UnquoteYamlScalar(val);
+        } else if (key == L"start_ms") {
+            int64_t ms = 0;
+            if (ParseInt64(val, &ms)) { curLine.timeMs = ms; lineHasStart = true; }
+        } else if (key == L"end_ms") {
+            int64_t ms = 0;
+            if (ParseInt64(val, &ms)) curLine.endMs = ms;
+        } else if (key == L"words") {
+            std::wstring tv = Trim(val);
+            if (tv.empty()) {
+                inWords = true;
+                wordIndent = -1;
+            } else {
+                inWords = false;  // e.g. words: []
+            }
+        }
+    };
+    auto applyWordField = [&](std::wstring const& key, std::wstring const& val) {
+        if (key == L"text") {
+            curWord.text = UnquoteYamlScalar(val);
+        } else if (key == L"start_ms") {
+            int64_t ms = 0;
+            if (ParseInt64(val, &ms)) { curWord.startMs = ms; wordHasStart = true; }
+        } else if (key == L"end_ms") {
+            int64_t ms = 0;
+            if (ParseInt64(val, &ms)) curWord.endMs = ms;
+        }
+    };
+
+    size_t pos = 0;
+    while (pos < yaml.size()) {
+        size_t end = yaml.find(L'\n', pos);
+        if (end == std::wstring::npos) end = yaml.size();
+        std::wstring raw = yaml.substr(pos, end - pos);
+        pos = end + 1;
+        if (!raw.empty() && raw.back() == L'\r') raw.pop_back();
+
+        size_t first = raw.find_first_not_of(L' ');
+        if (first == std::wstring::npos) continue;  // blank line
+        if (raw[first] == L'#') continue;           // comment
+        int indent = static_cast<int>(first);
+        std::wstring content = raw.substr(first);
+
+        if (!inLines) {
+            if (indent == 0 && (content == L"lines:" ||
+                (content.size() > 6 && content.compare(0, 6, L"lines:") == 0 &&
+                 Trim(content.substr(6)).empty()))) {
+                inLines = true;
+            }
+            continue;
+        }
+
+        // Top-level non-list key ends `lines:`.
+        if (indent == 0 && content.front() != L'-') {
+            break;
+        }
+
+        bool isSeqItem = content.size() >= 2 && content[0] == L'-' && content[1] == L' ';
+        if (lineIndent < 0 && isSeqItem) lineIndent = indent;
+
+        if (isSeqItem && indent == lineIndent) {
+            flushLine();
+            hasLine = true;
+            std::wstring key, val;
+            if (splitKeyVal(content.substr(2), key, val)) {
+                applyLineField(key, val);
+            }
+            continue;
+        }
+
+        if (!hasLine) continue;
+
+        if (inWords && indent > lineIndent) {
+            if (isSeqItem && (wordIndent < 0 || indent == wordIndent)) {
+                wordIndent = indent;
+                flushWord();
+                hasWord = true;
+                std::wstring key, val;
+                if (splitKeyVal(content.substr(2), key, val)) {
+                    applyWordField(key, val);
+                }
+            } else if (hasWord) {
+                std::wstring key, val;
+                if (splitKeyVal(content, key, val)) {
+                    applyWordField(key, val);
+                }
+            }
+            continue;
+        }
+
+        if (indent > lineIndent) {
+            std::wstring key, val;
+            if (splitKeyVal(content, key, val)) {
+                applyLineField(key, val);
+            }
+        }
+    }
+    flushLine();
+    FinalizeWordTimings(lines);
     return lines;
 }
 
@@ -26332,12 +26737,25 @@ void Consider(std::string const& body, std::wstring const& wantTitle,
             }
         };
         if (c.find("\"instrumental\":true") != std::string::npos) { note(L"skipped, instrumental"); continue; }
-        if (!JsonString(c, "syncedLyrics", &syncedRaw) || syncedRaw.empty()) {
+        std::string lyricsfileRaw;
+        bool hasSynced = JsonString(c, "syncedLyrics", &syncedRaw) && !syncedRaw.empty();
+        bool hasLf = JsonString(c, "lyricsfile", &lyricsfileRaw) && !lyricsfileRaw.empty();
+        if (!hasSynced && !hasLf) {
             note(L"skipped, no synced lyrics (plain only)");
             continue;
         }
-        auto lines = ParseLrc(JsonUnescape(syncedRaw));
+        std::vector<Line> syncedLines = hasSynced ? ParseLrc(JsonUnescape(syncedRaw)) : std::vector<Line>{};
+        std::vector<Line> lfLines = hasLf ? ParseLyricsfile(JsonUnescape(lyricsfileRaw)) : std::vector<Line>{};
+        std::vector<Line> lines;
+        if (!lfLines.empty() && HasWordSync(lfLines)) {
+            lines = std::move(lfLines);
+        } else if (!syncedLines.empty()) {
+            lines = std::move(syncedLines);
+        } else {
+            lines = std::move(lfLines);
+        }
         if (lines.empty()) { note(L"skipped, synced lyrics didn't parse"); continue; }
+        bool wordSynced = HasWordSync(lines);
         int durDiff = -1;
         if (wantDurationSec > 0 && hasDur) durDiff = std::abs(int(candDur + 0.5) - wantDurationSec);
         int score = 0;
@@ -26357,10 +26775,12 @@ void Consider(std::string const& body, std::wstring const& wantTitle,
             score += titleMatch * 30 + artistMatch * 20;
         }
         if (durDiff >= 0) score += durDiff <= 2 ? 40 : (durDiff <= 5 ? 25 : 5);
+        if (wordSynced) score += 8;
         bool better = !best->found || score > best->score;
         std::wstring verdict = std::wstring(trusted ? L"exact match" : L"match") + L", score " +
                                std::to_wstring(score) + L", " + std::to_wstring(lines.size()) +
-                               L" lines" + (better ? L" (best so far)" : L" (lower than best)");
+                               L" lines" + (wordSynced ? L", word-synced" : L"") +
+                               (better ? L" (best so far)" : L" (lower than best)");
         note(verdict.c_str());
         if (better) {
             best->found = true;
@@ -26466,7 +26886,7 @@ namespace disk {
 constexpr int64_t kFoundTtlSec = 90LL * 24 * 3600;  // refetch found lyrics after 90 days
 constexpr int64_t kNoneTtlSec = 3LL * 24 * 3600;    // retry "no lyrics" after 3 days
 constexpr uint64_t kMaxFileBytes = 512 * 1024;     // anything bigger is treated as corrupt
-constexpr char kMagic[] = "IMC-LYRICS 1";
+constexpr char kMagic[] = "IMC-LYRICS 2";
 
 [[clang::no_destroy]] std::wstring g_dir;  // empty = disk cache unavailable
 bool g_dirChecked = false;
@@ -26515,19 +26935,28 @@ uint64_t Hash(std::wstring const& key) {
 }
 
 // File layout: magic, then "key", "status" and "saved" header lines, a blank
-// line, then one "<ms>\t<text>" line per lyric line.
+// line, then "<timeMs>\t<endMs>\t<text>" per lyric line, optionally followed
+// by "\t<startMs>\t<endMs>\t<wordText>" lines for word-synced segments.
 std::string Serialize(std::wstring const& key, bool found, int64_t savedAt,
                       std::vector<Line> const& lines) {
+    auto sanitize = [](std::wstring const& w) {
+        std::string text = ToUtf8(w);
+        for (char& c : text) {
+            if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+        }
+        return text;
+    };
     std::string out = kMagic;
     out += "\nkey\t" + ToUtf8(key);
     out += found ? "\nstatus\tfound" : "\nstatus\tnone";
     out += "\nsaved\t" + std::to_string(savedAt) + "\n\n";
     for (auto const& line : lines) {
-        std::string text = ToUtf8(line.text);
-        for (char& c : text) {
-            if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+        out += std::to_string(line.timeMs) + "\t" + std::to_string(line.endMs) + "\t" +
+               sanitize(line.text) + "\n";
+        for (auto const& w : line.words) {
+            out += "\t" + std::to_string(w.startMs) + "\t" + std::to_string(w.endMs) + "\t" +
+                   sanitize(w.text) + "\n";
         }
-        out += std::to_string(line.timeMs) + "\t" + text + "\n";
     }
     return out;
 }
@@ -26565,18 +26994,42 @@ bool Parse(std::string const& data, std::wstring const& key, bool& found, int64_
     }
     if (!haveKey || !haveStatus || !haveSaved) return false;
     lines.clear();
+    auto parseNum = [](std::string const& s, int64_t& out) {
+        if (s.empty()) return false;
+        char* end = nullptr;
+        long long v = std::strtoll(s.c_str(), &end, 10);
+        if (!end || *end != '\0' || v < 0) return false;
+        out = static_cast<int64_t>(v);
+        return true;
+    };
     while (nextLine(line)) {
         if (line.empty()) continue;
-        size_t tab = line.find('\t');
-        if (tab == std::string::npos) return false;
-        std::string time = line.substr(0, tab);
-        char* end = nullptr;
-        long long ms = std::strtoll(time.c_str(), &end, 10);
-        if (time.empty() || !end || *end != '\0' || ms < 0) return false;
-        lines.push_back({static_cast<int64_t>(ms), FromUtf8(line.substr(tab + 1))});
+        if (line[0] == '\t') {
+            if (lines.empty()) return false;
+            size_t t1 = line.find('\t', 1);
+            if (t1 == std::string::npos) return false;
+            size_t t2 = line.find('\t', t1 + 1);
+            if (t2 == std::string::npos) return false;
+            int64_t ws = 0, we = 0;
+            if (!parseNum(line.substr(1, t1 - 1), ws) ||
+                !parseNum(line.substr(t1 + 1, t2 - t1 - 1), we)) {
+                return false;
+            }
+            lines.back().words.push_back({ws, we, FromUtf8(line.substr(t2 + 1))});
+            continue;
+        }
+        size_t t1 = line.find('\t');
+        if (t1 == std::string::npos) return false;
+        size_t t2 = line.find('\t', t1 + 1);
+        if (t2 == std::string::npos) return false;
+        int64_t ms = 0, endMs = 0;
+        if (!parseNum(line.substr(0, t1), ms) ||
+            !parseNum(line.substr(t1 + 1, t2 - t1 - 1), endMs)) {
+            return false;
+        }
+        lines.push_back({ms, endMs, FromUtf8(line.substr(t2 + 1)), {}});
     }
-    std::stable_sort(lines.begin(), lines.end(),
-                     [](Line const& a, Line const& b) { return a.timeMs < b.timeMs; });
+    FinalizeWordTimings(lines);
     return true;
 }
 
@@ -26797,9 +27250,11 @@ void StopThread() {
     g_thread.reset();
 }
 
-// The lyric line to show for the playing track, if any. False before the first
-// line, without synced lyrics, or when the feature is off.
-bool CurrentLine(std::wstring& out, double* fraction = nullptr) {
+// Full info about the active lyric line for the playing track, if any.
+bool CurrentLineInfo(std::wstring& outText, int64_t* outLineTimeMs = nullptr,
+                     std::vector<Word>* outWords = nullptr,
+                     int64_t* outPositionMs = nullptr,
+                     double* fraction = nullptr) {
     if (!g_settings.lyricsInIsland) return false;
     std::wstring key;
     {
@@ -26810,6 +27265,7 @@ bool CurrentLine(std::wstring& out, double* fraction = nullptr) {
     auto progress = SnapshotMediaProgress();
     int64_t positionMs = MediaPositionAt(progress, std::chrono::steady_clock::now()) / 10000 +
                          g_settings.lyricsOffsetMs;
+    if (outPositionMs) *outPositionMs = positionMs;
     std::lock_guard lock(g_mutex);
     if (g_data.trackKey != key || g_data.lines.empty()) return false;
     auto it = std::upper_bound(g_data.lines.begin(), g_data.lines.end(), positionMs,
@@ -26817,15 +27273,44 @@ bool CurrentLine(std::wstring& out, double* fraction = nullptr) {
     if (it == g_data.lines.begin()) return false;
     auto next = it;
     --it;
-    out = it->text.empty() ? std::wstring(L"\u266A") : it->text;  // ♪ for instrumental gaps
+    outText = it->text.empty() ? std::wstring(L"\u266A") : it->text;  // ♪ for instrumental gaps
+    if (outLineTimeMs) *outLineTimeMs = it->timeMs;
+    if (outWords) *outWords = it->words;
     if (fraction) {
-        // How far a long line should have panned: start after the first 15%
-        // of the line's time and reach the end at 85%.
         double duration = std::max<double>(500.0, double((next != g_data.lines.end()
             ? next->timeMs : it->timeMs + 5000) - it->timeMs));
-        *fraction = Clamp((double(positionMs - it->timeMs) - duration * 0.15) / (duration * 0.70), 0.0, 1.0);
+        double timeFrac = Clamp((double(positionMs - it->timeMs) - duration * 0.15) / (duration * 0.70), 0.0, 1.0);
+        if (it->words.size() >= 2 && !it->text.empty()) {
+            double totalChars = 0.0;
+            for (auto const& w : it->words) totalChars += static_cast<double>(w.text.size());
+            double sungChars = 0.0;
+            for (auto const& w : it->words) {
+                double wLen = static_cast<double>(w.text.size());
+                if (positionMs >= w.endMs) {
+                    sungChars += wLen;
+                } else if (positionMs > w.startMs) {
+                    double wDur = std::max<double>(80.0, double(w.endMs - w.startMs));
+                    sungChars += wLen * Clamp(double(positionMs - w.startMs) / wDur, 0.0, 1.0);
+                    break;
+                } else {
+                    break;
+                }
+            }
+            double charFrac = totalChars > 0.0 ? Clamp((sungChars / totalChars - 0.12) / 0.76, 0.0, 1.0) : timeFrac;
+            *fraction = charFrac;
+        } else {
+            // How far a long line should have panned: start after the first 15%
+            // of the line's time and reach the end at 85%.
+            *fraction = timeFrac;
+        }
     }
     return true;
+}
+
+// The lyric line to show for the playing track, if any. False before the first
+// line, without synced lyrics, or when the feature is off.
+bool CurrentLine(std::wstring& out, double* fraction = nullptr) {
+    return CurrentLineInfo(out, nullptr, nullptr, nullptr, fraction);
 }
 
 // The playing track's key and position (with the user's offset applied).
@@ -27074,6 +27559,18 @@ void ResumeScrollingText() {
     }
 }
 
+// Smooth Apple Music-style word illumination factor in [0, 1].
+double WordHighlightProgress(lyrics::Word const& w, int64_t positionMs) {
+    if (positionMs <= w.startMs) return 0.0;
+    if (positionMs >= w.endMs) return 1.0;
+    double dur = static_cast<double>(std::max<int64_t>(80, w.endMs - w.startMs));
+    // Illuminate smoothly over the active syllable (capped at 420ms so long held
+    // notes reach full brightness crisply rather than staying half-dim).
+    double ramp = std::clamp(dur * 0.75, 110.0, 420.0);
+    double u = std::clamp(static_cast<double>(positionMs - w.startMs) / ramp, 0.0, 1.0);
+    return u * u * (3.0 - 2.0 * u);  // smoothstep
+}
+
 // ── Full lyrics in the expanded player ───────────────────────────────────────
 // The line list is laid out at the artwork's final size and scaled with it, so
 // the opening animation never re-wraps text. The current line is bright and
@@ -27083,8 +27580,13 @@ constexpr double kPopupLyricsPad = 16.0;
 constexpr double kPopupLyricsLineGap = 10.0;
 constexpr double kPopupLyricsFontSize = 17.0;
 constexpr double kPopupLyricsDimOpacity = 0.38;
+constexpr uint8_t kPopupLyricsWordDimAlpha = 0x61;  // ~38%, matches kPopupLyricsDimOpacity
 constexpr double kPopupLyricsAnchor = 0.42;       // current line's height in the view
 constexpr double kPopupLyricsManualHoldSec = 3.0; // wheel scroll before returning
+struct PopupWordVisual {
+    mediax::SolidColorBrush brush{nullptr};
+    uint8_t lastAlpha = 0xFF;
+};
 bool g_popupLyricsAvailable = false;
 bool g_popupLyricsHooked = false;
 winrt::event_token g_popupLyricsToken{};
@@ -27101,6 +27603,7 @@ double g_popupLyricsFinalHeight = 0.0;
 uint64_t g_popupLyricsRevision = UINT64_MAX;
 [[clang::no_destroy]] std::vector<lyrics::Line> g_popupLyricsLines;
 [[clang::no_destroy]] std::vector<double> g_popupLyricsLineOpacity;
+[[clang::no_destroy]] std::vector<std::vector<PopupWordVisual>> g_popupLyricsWordVisuals;
 [[clang::no_destroy]] std::vector<double> g_popupLyricsCenters;
 int g_popupLyricsIndex = -2;
 
@@ -27279,23 +27782,41 @@ bool SyncPopupLyricsLines(std::wstring const& key) {
     bool same = key == g_popupLyricsKey && lines.size() == g_popupLyricsLines.size() &&
         std::equal(lines.begin(), lines.end(), g_popupLyricsLines.begin(),
                    [](lyrics::Line const& a, lyrics::Line const& b) {
-                       return a.timeMs == b.timeMs && a.text == b.text;
+                       return a.timeMs == b.timeMs && a.text == b.text && a.words == b.words;
                    });
     g_popupLyricsKey = key;
     if (same) return !g_popupLyricsLines.empty();
     g_popupLyricsLines = std::move(lines);
     g_popupLyricsLineOpacity.assign(g_popupLyricsLines.size(), kPopupLyricsDimOpacity);
+    g_popupLyricsWordVisuals.clear();
+    g_popupLyricsWordVisuals.resize(g_popupLyricsLines.size());
     g_popupLyricsCenters.clear();
     g_popupLyricsCentersValid = false;
     g_popupLyricsIndex = -2;
+    g_popupLyricsHoverIndex = -1;
     g_popupLyricsSnap = true;
     g_popupLyricsManual = 0.0;
     if (g_popupLyricsPanel) {
         auto children = g_popupLyricsPanel.Children();
         children.Clear();
-        for (auto const& line : g_popupLyricsLines) {
+        for (size_t lineIdx = 0; lineIdx < g_popupLyricsLines.size(); ++lineIdx) {
+            auto const& line = g_popupLyricsLines[lineIdx];
             TextBlock block;
-            block.Text(line.text.empty() ? winrt::hstring(L"\u266A") : winrt::hstring(line.text));
+            if (!line.words.empty()) {
+                auto inlines = block.Inlines();
+                auto& visuals = g_popupLyricsWordVisuals[lineIdx];
+                visuals.reserve(line.words.size());
+                for (auto const& w : line.words) {
+                    documents::Run run;
+                    run.Text(winrt::hstring(w.text));
+                    mediax::SolidColorBrush brush(Color(0xFF, 0xFF, 0xFF, 0xFF));
+                    run.Foreground(brush);
+                    inlines.Append(run);
+                    visuals.push_back({std::move(brush), 0xFF});
+                }
+            } else {
+                block.Text(line.text.empty() ? winrt::hstring(L"\u266A") : winrt::hstring(line.text));
+            }
             block.TextWrapping(xaml::TextWrapping::Wrap);
             block.TextAlignment(xaml::TextAlignment::Center);
             block.FontFamily(mediax::FontFamily(L"Segoe UI Variable Display"));
@@ -27358,25 +27879,70 @@ bool StepPopupLyrics(double dt) {
     g_popupLyricsProgress += (target - g_popupLyricsProgress) * (1.0 - std::exp(-dt * 10.0));
     if (std::fabs(target - g_popupLyricsProgress) < 0.004) g_popupLyricsProgress = target;
     ApplyPopupLyricsProgress();
-    if (g_popupLyricsProgress <= 0.0) return target > 0.0;
-    if (!available) return true;  // fading out
+    if (g_popupLyricsProgress <= 0.0) { ClearPopupLyricsHover(); return target > 0.0; }
+    if (!available) { ClearPopupLyricsHover(); return true; }  // fading out
 
     int index = lyrics::LineIndexAt(g_popupLyricsLines, positionMs);
     g_popupLyricsIndex = index;
 
-    // Brighten the sung line, dim the rest. Only lines still moving are touched.
+    // Brighten the sung line, dim the rest. For word-synced lines, illuminate
+    // each syllable smoothly from dimmed alpha to bright white (Apple Music style).
     if (g_popupLyricsPanel) {
         auto children = g_popupLyricsPanel.Children();
         double k = 1.0 - std::exp(-dt * 10.0);
         size_t count = std::min<size_t>(children.Size(), g_popupLyricsLineOpacity.size());
         for (size_t i = 0; i < count; ++i) {
-            double want = static_cast<int>(i) == index ? 1.0 : kPopupLyricsDimOpacity;
+            bool isActive = static_cast<int>(i) == index;
+            bool hasWords = i < g_popupLyricsLines.size() &&
+                            i < g_popupLyricsWordVisuals.size() &&
+                            !g_popupLyricsWordVisuals[i].empty() &&
+                            g_popupLyricsWordVisuals[i].size() == g_popupLyricsLines[i].words.size();
             double& current = g_popupLyricsLineOpacity[i];
-            if (current == want) continue;
-            current += (want - current) * k;
-            if (std::fabs(want - current) < 0.004) current = want;
-            if (auto element = children.GetAt(static_cast<uint32_t>(i)).try_as<UIElement>()) {
-                element.Opacity(current);
+            if (isActive && hasWords) {
+                if (current != 1.0) {
+                    current = 1.0;
+                    if (auto element = children.GetAt(static_cast<uint32_t>(i)).try_as<UIElement>()) {
+                        element.Opacity(1.0);
+                    }
+                }
+                auto const& words = g_popupLyricsLines[i].words;
+                auto& visuals = g_popupLyricsWordVisuals[i];
+                for (size_t wi = 0; wi < words.size(); ++wi) {
+                    double p = WordHighlightProgress(words[wi], positionMs);
+                    uint8_t alpha = static_cast<uint8_t>(
+                        std::lround(kPopupLyricsWordDimAlpha + (0xFF - kPopupLyricsWordDimAlpha) * p));
+                    auto& vis = visuals[wi];
+                    if (vis.lastAlpha != alpha) {
+                        vis.lastAlpha = alpha;
+                        vis.brush.Color(Color(alpha, 0xFF, 0xFF, 0xFF));
+                    }
+                }
+            } else {
+                if (hasWords) {
+                    bool hadDimWord = false;
+                    for (auto& vis : g_popupLyricsWordVisuals[i]) {
+                        if (vis.lastAlpha != 0xFF) {
+                            if (vis.lastAlpha < 0xC0) hadDimWord = true;
+                            vis.lastAlpha = 0xFF;
+                            vis.brush.Color(Color(0xFF, 0xFF, 0xFF, 0xFF));
+                        }
+                    }
+                    // If seeking backwards away from a line whose words weren't
+                    // finished, snap back to dimmed opacity to avoid a bright flash.
+                    if (static_cast<int>(i) > index && hadDimWord && current > kPopupLyricsDimOpacity) {
+                        current = kPopupLyricsDimOpacity;
+                        if (auto element = children.GetAt(static_cast<uint32_t>(i)).try_as<UIElement>()) {
+                            element.Opacity(current);
+                        }
+                    }
+                }
+                double want = isActive ? 1.0 : kPopupLyricsDimOpacity;
+                if (current == want) continue;
+                current += (want - current) * k;
+                if (std::fabs(want - current) < 0.004) current = want;
+                if (auto element = children.GetAt(static_cast<uint32_t>(i)).try_as<UIElement>()) {
+                    element.Opacity(current);
+                }
             }
         }
     }
@@ -27401,10 +27967,12 @@ bool StepPopupLyrics(double dt) {
             g_popupLyricsScroll.Y(-g_popupLyricsOffset);
         }
     }
+    SyncPopupLyricsHoverFromCursor();
     return true;
 }
 
 void StopPopupLyricsLoop() {
+    ClearPopupLyricsHover();
     if (!g_popupLyricsHooked) return;
     try { mediax::CompositionTarget::Rendering(g_popupLyricsToken); } catch (...) {}
     g_popupLyricsHooked = false;
@@ -27456,6 +28024,178 @@ void ScrollPopupLyrics(double wheelDelta) {
     EnsurePopupLyricsLoop();
 }
 
+void SeekToPopupLyricLine(size_t index) {
+    if (index >= g_popupLyricsLines.size()) return;
+    MediaProgressSnapshot state = SnapshotMediaProgress();
+    if (!state.hasSession || state.durationTicks <= 0) return;
+
+    int64_t targetMs = std::max<int64_t>(
+        0, g_popupLyricsLines[index].timeMs - g_settings.lyricsOffsetMs);
+    int64_t targetTicks = std::clamp<int64_t>(targetMs * 10000, 0, state.durationTicks);
+    double ratio = Clamp(
+        static_cast<double>(targetTicks) / static_cast<double>(state.durationTicks),
+        0.0, 1.0);
+
+    auto now = std::chrono::steady_clock::now();
+    {
+        // Publish optimistic seek clock & stale-report guard in the same lock
+        // order used by EndPopupSeek and SetMedia.
+        std::lock_guard lock(g_mediaMutex);
+        std::lock_guard seekLock(g_seekMutex);
+        g_popupSeekCommitPending = true;
+        g_popupSeekCommitTargetTicks = targetTicks;
+        g_popupSeekCommitUntil = now + std::chrono::milliseconds(2600);
+        g_popupSeekCommitTime = now;
+        g_popupSeekCommitPlaying = state.isPlaying;
+        g_popupSeekCommitRate = state.playbackRate;
+        if (g_media.hasSession && g_media.durationTicks > 0) {
+            g_media.positionTicks = targetTicks;
+            g_media.positionTimestamp = now;
+            g_mediaStateTimestamp = now;
+        }
+    }
+
+    SeekToMediaPosition(ratio);
+    try {
+        if (g_popupXamlProgress) {
+            UpdatePopupDisplayedProgress(ratio, now);
+        }
+        if (g_popupXamlElapsed) {
+            g_popupXamlElapsed.Text(FormatMediaTime(targetTicks));
+        }
+    } catch (...) {}
+
+    // Cancel any manual scroll hold so the clicked line glides back to focus.
+    g_popupLyricsManual = 0.0;
+    g_popupLyricsManualUntil = {};
+    EnsurePopupLyricsLoop();
+}
+
+int PopupLyricsLineIndexAtHostY(double hostY) {
+    if (!g_popupLyricsPanel || g_popupLyricsLines.empty()) return -1;
+    double scrollY = g_popupLyricsScroll ? g_popupLyricsScroll.Y() : -g_popupLyricsOffset;
+    double panelY = hostY - scrollY;
+    auto children = g_popupLyricsPanel.Children();
+    size_t count = std::min<size_t>(children.Size(), g_popupLyricsLines.size());
+    double y = 0.0;
+    double halfGap = kPopupLyricsLineGap * 0.5;
+    for (size_t i = 0; i < count; ++i) {
+        auto element = children.GetAt(static_cast<uint32_t>(i)).try_as<FrameworkElement>();
+        double height = element ? element.ActualHeight() : 0.0;
+        if (height <= 0.0) break;
+        if (panelY >= y - halfGap && panelY <= y + height + halfGap) {
+            return static_cast<int>(i);
+        }
+        y += height + kPopupLyricsLineGap;
+    }
+    return -1;
+}
+
+void ApplyLyricBlockUnderline(TextBlock const& block, bool underline) {
+    auto deco = underline
+        ? winrt::Windows::UI::Text::TextDecorations::Underline
+        : winrt::Windows::UI::Text::TextDecorations::None;
+    block.TextDecorations(deco);
+    auto inlines = block.Inlines();
+    uint32_t count = inlines.Size();
+    for (uint32_t i = 0; i < count; ++i) {
+        if (auto te = inlines.GetAt(i).try_as<documents::TextElement>()) {
+            te.TextDecorations(deco);
+        }
+    }
+}
+
+void SetPopupLyricsHoverIndex(int index) {
+    if (index == g_popupLyricsHoverIndex) return;
+    try {
+        if (g_popupLyricsPanel) {
+            auto children = g_popupLyricsPanel.Children();
+            uint32_t count = children.Size();
+            if (g_popupLyricsHoverIndex >= 0 &&
+                static_cast<uint32_t>(g_popupLyricsHoverIndex) < count) {
+                if (auto oldBlock = children.GetAt(static_cast<uint32_t>(g_popupLyricsHoverIndex)).try_as<TextBlock>()) {
+                    ApplyLyricBlockUnderline(oldBlock, false);
+                }
+            }
+            if (index >= 0 && static_cast<uint32_t>(index) < count) {
+                if (auto newBlock = children.GetAt(static_cast<uint32_t>(index)).try_as<TextBlock>()) {
+                    ApplyLyricBlockUnderline(newBlock, true);
+                }
+            }
+        }
+    } catch (...) {}
+    g_popupLyricsHoverIndex = index;
+}
+
+void UpdatePopupLyricsHover(double hostY) {
+    if (g_popupLyricsProgress <= 0.0 || !g_popupLyricsViewOn || !g_popupLyricsAvailable) {
+        SetPopupLyricsHoverIndex(-1);
+        return;
+    }
+    SetPopupLyricsHoverIndex(PopupLyricsLineIndexAtHostY(hostY));
+}
+
+void ClearPopupLyricsHover() {
+    SetPopupLyricsHoverIndex(-1);
+}
+
+void SyncPopupLyricsHoverFromCursor() {
+    if (!g_popupLyricsHost || !g_popupLyricsPanel || !g_popupXamlChild ||
+        !g_expandedPopup || !g_expanded || g_popupLyricsProgress <= 0.0 ||
+        !g_popupLyricsViewOn || !g_popupLyricsAvailable) {
+        ClearPopupLyricsHover();
+        return;
+    }
+    try {
+        POINT pt{};
+        if (!GetCursorPos(&pt)) {
+            ClearPopupLyricsHover();
+            return;
+        }
+        HWND under = WindowFromPoint(pt);
+        if (!under || (under != g_popupXamlChild && under != g_expandedPopup &&
+                       GetAncestor(under, GA_ROOT) != g_expandedPopup)) {
+            ClearPopupLyricsHover();
+            return;
+        }
+        RECT childRect{};
+        if (!GetWindowRect(g_popupXamlChild, &childRect)) {
+            ClearPopupLyricsHover();
+            return;
+        }
+        double scale = std::max(0.01, static_cast<double>(GetDpiForWindow(g_popupXamlChild)) / 96.0);
+        double rootX = static_cast<double>(pt.x - childRect.left) / scale;
+        double rootY = static_cast<double>(pt.y - childRect.top) / scale;
+        auto bounds = g_popupLyricsHost.TransformToVisual(nullptr).TransformBounds({
+            0.f, 0.f,
+            static_cast<float>(g_popupLyricsFinalWidth),
+            static_cast<float>(g_popupLyricsFinalHeight)
+        });
+        if (bounds.Width <= 1.f || bounds.Height <= 1.f ||
+            rootX < bounds.X || rootX > bounds.X + bounds.Width ||
+            rootY < bounds.Y || rootY > bounds.Y + bounds.Height) {
+            ClearPopupLyricsHover();
+            return;
+        }
+        double hostY = (rootY - bounds.Y) *
+                       (g_popupLyricsFinalHeight / static_cast<double>(bounds.Height));
+        UpdatePopupLyricsHover(hostY);
+    } catch (...) {
+        ClearPopupLyricsHover();
+    }
+}
+
+bool HandlePopupLyricsTap(double hostY) {
+    if (g_popupLyricsProgress <= 0.0 || !g_popupLyricsViewOn || !g_popupLyricsAvailable) {
+        return false;
+    }
+    int hit = PopupLyricsLineIndexAtHostY(hostY);
+    if (hit >= 0) {
+        SeekToPopupLyricLine(static_cast<size_t>(hit));
+    }
+    return true;
+}
+
 // Called by the lyrics timer while the view isn't animating: keeps the button's
 // enabled look current and wakes the view when lyrics arrive.
 void UpdatePopupLyricsIdle() {
@@ -27473,6 +28213,10 @@ void UpdatePopupLyricsIdle() {
 
 void ResetPopupLyricsState() {
     StopPopupLyricsLoop();
+    try { g_popupLyricsHostTapped.revoke(); } catch (...) {}
+    try { g_popupLyricsHostMoved.revoke(); } catch (...) {}
+    try { g_popupLyricsHostExited.revoke(); } catch (...) {}
+    g_popupLyricsHoverIndex = -1;
     g_popupLyricsCover = nullptr;
     g_popupLyricsHost = nullptr;
     g_popupLyricsPanel = nullptr;
@@ -27492,6 +28236,7 @@ void ResetPopupLyricsState() {
     g_popupLyricsRevision = UINT64_MAX;
     g_popupLyricsLines.clear();
     g_popupLyricsLineOpacity.clear();
+    g_popupLyricsWordVisuals.clear();
     g_popupLyricsCenters.clear();
     g_popupLyricsIndex = -2;
 }
@@ -27938,6 +28683,128 @@ void ResetAlbumFill() {
 constexpr UINT_PTR kLyricsTimerId = 0x494D4C59;
 constexpr UINT kLyricsTimerIntervalMs = 120;
 
+struct CompactWordVisual {
+    mediax::SolidColorBrush brush{nullptr};
+    uint8_t lastAlpha = 0;
+    winrt::Windows::UI::Color lastBase{};
+};
+[[clang::no_destroy]] std::vector<lyrics::Word> g_compactLyricWords;
+[[clang::no_destroy]] std::vector<CompactWordVisual> g_compactLyricWordVisuals;
+int64_t g_compactLyricLineTimeMs = -1;
+bool g_compactLyricWordMode = false;
+bool g_compactLyricRenderHooked = false;
+winrt::event_token g_compactLyricRenderToken{};
+
+winrt::Windows::UI::Color CompactLyricBaseColor() {
+    return IsDarkModeApprox() ? Color(0xFF, 0xFF, 0xFF, 0xFF) : Color(0xFF, 0x1C, 0x1C, 0x20);
+}
+
+void PaintCompactLyricWords(int64_t positionMs) {
+    if (!g_compactLyricWordMode ||
+        g_compactLyricWordVisuals.size() != g_compactLyricWords.size()) {
+        return;
+    }
+    auto base = CompactLyricBaseColor();
+    constexpr uint8_t kDimAlpha = 0x5E;    // ~37% dimmed unsung syllables
+    constexpr uint8_t kBrightAlpha = 0xF5; // crisp Apple Music active glow
+    for (size_t i = 0; i < g_compactLyricWords.size(); ++i) {
+        double p = WordHighlightProgress(g_compactLyricWords[i], positionMs);
+        uint8_t a = static_cast<uint8_t>(std::lround(kDimAlpha + (kBrightAlpha - kDimAlpha) * p));
+        auto& vis = g_compactLyricWordVisuals[i];
+        if (vis.lastAlpha != a || !(vis.lastBase == base)) {
+            vis.lastAlpha = a;
+            vis.lastBase = base;
+            vis.brush.Color(Color(a, base.R, base.G, base.B));
+        }
+    }
+}
+
+void StopCompactLyricRenderLoop() {
+    if (!g_compactLyricRenderHooked) return;
+    try { mediax::CompositionTarget::Rendering(g_compactLyricRenderToken); } catch (...) {}
+    g_compactLyricRenderHooked = false;
+}
+
+void ResetCompactLyricWordState() {
+    StopCompactLyricRenderLoop();
+    g_compactLyricWords.clear();
+    g_compactLyricWordVisuals.clear();
+    g_compactLyricLineTimeMs = -1;
+    g_compactLyricWordMode = false;
+}
+
+void UpdateCompactLyricLine();
+
+void OnCompactLyricRendering(winrt::Windows::Foundation::IInspectable const&,
+                             winrt::Windows::Foundation::IInspectable const&) {
+    try {
+        if (!g_compactLyricWordMode || !g_settings.lyricsInIsland ||
+            !g_compactArtistText || g_expanded || g_unloading) {
+            StopCompactLyricRenderLoop();
+            return;
+        }
+        auto progress = SnapshotMediaProgress();
+        if (!progress.hasSession || !progress.isPlaying) {
+            StopCompactLyricRenderLoop();
+            return;
+        }
+        std::wstring text;
+        int64_t lineTimeMs = -1, posMs = 0;
+        std::vector<lyrics::Word> words;
+        if (!lyrics::CurrentLineInfo(text, &lineTimeMs, &words, &posMs) ||
+            lineTimeMs != g_compactLyricLineTimeMs || words.size() < 2) {
+            UpdateCompactLyricLine();
+            return;
+        }
+        PaintCompactLyricWords(posMs);
+    } catch (...) {
+        StopCompactLyricRenderLoop();
+    }
+}
+
+void EnsureCompactLyricRenderLoop() {
+    if (g_compactLyricRenderHooked || !g_compactLyricWordMode ||
+        !g_compactArtistText || g_expanded || g_unloading) {
+        return;
+    }
+    auto progress = SnapshotMediaProgress();
+    if (!progress.hasSession || !progress.isPlaying) return;
+    try {
+        g_compactLyricRenderToken = mediax::CompositionTarget::Rendering(OnCompactLyricRendering);
+        g_compactLyricRenderHooked = true;
+    } catch (...) {}
+}
+
+void ApplyCompactArtistText(std::wstring const& text,
+                            std::vector<lyrics::Word> const& words,
+                            int64_t lineTimeMs,
+                            int64_t positionMs) {
+    if (!g_compactArtistText) return;
+    if (words.size() >= 2) {
+        auto inlines = g_compactArtistText.Inlines();
+        inlines.Clear();
+        g_compactLyricWords = words;
+        g_compactLyricWordVisuals.clear();
+        g_compactLyricWordVisuals.reserve(words.size());
+        auto base = CompactLyricBaseColor();
+        for (auto const& w : words) {
+            documents::Run run;
+            run.Text(winrt::hstring(w.text));
+            mediax::SolidColorBrush brush(Color(0x5E, base.R, base.G, base.B));
+            run.Foreground(brush);
+            inlines.Append(run);
+            g_compactLyricWordVisuals.push_back({std::move(brush), 0x5E, base});
+        }
+        g_compactLyricWordMode = true;
+        g_compactLyricLineTimeMs = lineTimeMs;
+        PaintCompactLyricWords(positionMs);
+        EnsureCompactLyricRenderLoop();
+    } else {
+        ResetCompactLyricWordState();
+        g_compactArtistText.Text(winrt::hstring(text));
+    }
+}
+
 // The island's second line: the current lyric when one applies, else the artist.
 std::wstring CompactSecondLine(std::wstring const& artist, bool isPlaying) {
     std::wstring line;
@@ -27960,15 +28827,36 @@ void UpdateCompactLyricLine() {
         isPlaying = g_media.isPlaying;
         hasSession = g_media.hasSession;
     }
-    if (!hasSession) return;
-    std::wstring next = CompactSecondLine(artist, isPlaying);
-    if (next == g_compactLastArtist) return;
+    if (!hasSession) {
+        ResetCompactLyricWordState();
+        return;
+    }
+    std::wstring lyricText;
+    int64_t lineTimeMs = -1, posMs = 0;
+    std::vector<lyrics::Word> words;
+    bool hasLyric = lyrics::CurrentLineInfo(lyricText, &lineTimeMs, &words, &posMs);
+    std::wstring next = hasLyric
+        ? lyricText
+        : (artist.empty() ? std::wstring(isPlaying ? L"Playing" : L"Paused") : artist);
+    bool wantWordMode = hasLyric && words.size() >= 2;
+
+    if (next == g_compactLastArtist &&
+        wantWordMode == g_compactLyricWordMode &&
+        (!wantWordMode || (lineTimeMs == g_compactLyricLineTimeMs && words == g_compactLyricWords))) {
+        if (g_compactLyricWordMode) {
+            PaintCompactLyricWords(posMs);
+            EnsureCompactLyricRenderLoop();
+        }
+        return;
+    }
+
     std::wstring previous = g_compactLastArtist;
-    g_compactArtistText.Text(winrt::hstring(next));
-    if (g_compactArtistScroll) g_compactArtistScroll->Restart();
+    bool textChanged = (next != previous);
+    ApplyCompactArtistText(next, wantWordMode ? words : std::vector<lyrics::Word>{}, lineTimeMs, posMs);
+    if (textChanged && g_compactArtistScroll) g_compactArtistScroll->Restart();
     g_compactLastArtist = next;
     // Don't interrupt a track-change animation that's still running.
-    if (!g_compactTextRenderingHooked) {
+    if (textChanged && !g_compactTextRenderingHooked) {
         StartCompactTrackTransition(g_compactLastTitle, previous, true, false);
     }
 }
@@ -27976,6 +28864,7 @@ void UpdateCompactLyricLine() {
 void CALLBACK OnLyricsTimer(HWND, UINT, UINT_PTR, DWORD) {
     try {
         if (g_settings.lyricsInIsland) UpdateCompactLyricLine();
+        else if (g_compactLyricWordMode) ResetCompactLyricWordState();
         if (g_settings.lyricsInPlayer) UpdatePopupLyricsIdle();
         if (g_settings.spectrumInIsland) UpdateSpectrumIdle();
         if (g_settings.albumTintStrength > 0 || g_settings.progressFill) UpdateAlbumFill();
@@ -27983,6 +28872,7 @@ void CALLBACK OnLyricsTimer(HWND, UINT, UINT_PTR, DWORD) {
 }
 
 void StopTaskbarLayoutMonitor() {
+    StopCompactLyricRenderLoop();
     StopFullscreenLocationWatch();
     if (g_taskbarForegroundHook) {
         UnhookWinEvent(g_taskbarForegroundHook);
@@ -28388,7 +29278,15 @@ void UpdatePlayerContents() {
         return bitmap;
     };
     std::wstring compactTitle = state.hasSession ? state.title : std::wstring(L"No media");
-    std::wstring compactArtist = CompactSecondLine(state.artist, state.isPlaying);
+    std::wstring compactLyricText;
+    int64_t compactLyricTimeMs = -1, compactLyricPosMs = 0;
+    std::vector<lyrics::Word> compactLyricWords;
+    bool compactHasLyric = state.hasSession &&
+        lyrics::CurrentLineInfo(compactLyricText, &compactLyricTimeMs, &compactLyricWords, &compactLyricPosMs);
+    std::wstring compactArtist = compactHasLyric
+        ? compactLyricText
+        : (state.artist.empty() ? std::wstring(state.isPlaying ? L"Playing" : L"Paused") : state.artist);
+    bool compactWantWordMode = compactHasLyric && compactLyricWords.size() >= 2;
     uint64_t compactTextMediaHash = ThumbnailHash(visualThumbnailBytes);
     bool compactWasInitialized = g_compactTextInitialized;
     std::wstring compactOldTitle = g_compactLastTitle.empty() ? compactTitle : g_compactLastTitle;
@@ -28403,9 +29301,23 @@ void UpdatePlayerContents() {
         g_compactTitleText.Text(winrt::hstring(compactTitle));
         if (g_compactScroll) g_compactScroll->Restart();
     }
-    if (g_compactArtistText && g_compactArtistText.Text() != winrt::hstring(compactArtist)) {
-        g_compactArtistText.Text(winrt::hstring(compactArtist));
-        if (g_compactArtistScroll) g_compactArtistScroll->Restart();
+    if (g_compactArtistText) {
+        bool artistNeedsUpdate =
+            compactArtist != g_compactLastArtist ||
+            compactWantWordMode != g_compactLyricWordMode ||
+            (compactWantWordMode && (compactLyricTimeMs != g_compactLyricLineTimeMs ||
+                                     compactLyricWords != g_compactLyricWords)) ||
+            (!compactWantWordMode && g_compactArtistText.Text() != winrt::hstring(compactArtist));
+        if (artistNeedsUpdate) {
+            bool scrollRestart = compactArtist != g_compactLastArtist;
+            ApplyCompactArtistText(compactArtist,
+                                   compactWantWordMode ? compactLyricWords : std::vector<lyrics::Word>{},
+                                   compactLyricTimeMs, compactLyricPosMs);
+            if (scrollRestart && g_compactArtistScroll) g_compactArtistScroll->Restart();
+        } else if (g_compactLyricWordMode) {
+            PaintCompactLyricWords(compactLyricPosMs);
+            EnsureCompactLyricRenderLoop();
+        }
     }
 
     if (!g_compactTextInitialized) {
@@ -28942,6 +29854,7 @@ void RemoveIslandGridImpl() {
         g_dynamicMainGlowBreathPhase = 0.0;
         g_dynamicTransportLaunchPhase = false;
         ResetSpectrumUi();
+        ResetCompactLyricWordState();
         g_compactTitleText = nullptr;
         g_compactArtistText = nullptr;
         g_compactScroll.reset();
@@ -29036,6 +29949,7 @@ void RemoveIslandGridImpl() {
     g_dynamicMainGlowBreathPhase = 0.0;
     g_dynamicTransportLaunchPhase = false;
     ResetSpectrumUi();
+    ResetCompactLyricWordState();
     g_compactTitleText = nullptr;
     g_compactArtistText = nullptr;
     g_compactScroll.reset();

@@ -26483,6 +26483,7 @@ std::vector<Line> ParseLyricsfile(std::wstring const& yaml) {
     bool inWords = false;
     bool hasWord = false;
     bool wordHasStart = false;
+    int wordsKeyIndent = -1;
     int wordIndent = -1;
     Word curWord;
 
@@ -26506,6 +26507,7 @@ std::vector<Line> ParseLyricsfile(std::wstring const& yaml) {
             hasLine = false;
             lineHasStart = false;
             inWords = false;
+            wordsKeyIndent = -1;
             wordIndent = -1;
         }
     };
@@ -26517,7 +26519,7 @@ std::vector<Line> ParseLyricsfile(std::wstring const& yaml) {
         val = colon + 1 < body.size() ? body.substr(colon + 1) : std::wstring{};
         return !key.empty();
     };
-    auto applyLineField = [&](std::wstring const& key, std::wstring const& val) {
+    auto applyLineField = [&](std::wstring const& key, std::wstring const& val, int fieldIndent) {
         if (key == L"text") {
             curLine.text = UnquoteYamlScalar(val);
         } else if (key == L"start_ms") {
@@ -26530,9 +26532,12 @@ std::vector<Line> ParseLyricsfile(std::wstring const& yaml) {
             std::wstring tv = Trim(val);
             if (tv.empty()) {
                 inWords = true;
+                wordsKeyIndent = fieldIndent;
                 wordIndent = -1;
             } else {
                 inWords = false;  // e.g. words: []
+                wordsKeyIndent = -1;
+                wordIndent = -1;
             }
         }
     };
@@ -26584,7 +26589,7 @@ std::vector<Line> ParseLyricsfile(std::wstring const& yaml) {
             hasLine = true;
             std::wstring key, val;
             if (splitKeyVal(content.substr(2), key, val)) {
-                applyLineField(key, val);
+                applyLineField(key, val, indent + 2);
             }
             continue;
         }
@@ -26592,7 +26597,8 @@ std::vector<Line> ParseLyricsfile(std::wstring const& yaml) {
         if (!hasLine) continue;
 
         if (inWords && indent > lineIndent) {
-            if (isSeqItem && (wordIndent < 0 || indent == wordIndent)) {
+            if (isSeqItem && indent >= wordsKeyIndent &&
+                (wordIndent < 0 || indent == wordIndent)) {
                 wordIndent = indent;
                 flushWord();
                 hasWord = true;
@@ -26600,19 +26606,27 @@ std::vector<Line> ParseLyricsfile(std::wstring const& yaml) {
                 if (splitKeyVal(content.substr(2), key, val)) {
                     applyWordField(key, val);
                 }
-            } else if (hasWord) {
+                continue;
+            }
+            if (!isSeqItem && hasWord && wordIndent >= 0 && indent > wordIndent) {
                 std::wstring key, val;
                 if (splitKeyVal(content, key, val)) {
                     applyWordField(key, val);
                 }
+                continue;
             }
-            continue;
+            // Indentation returned to the line's field level (e.g. start_ms/end_ms
+            // after `words:`): end `words:` and fall through to line-field parsing.
+            flushWord();
+            inWords = false;
+            wordsKeyIndent = -1;
+            wordIndent = -1;
         }
 
         if (indent > lineIndent) {
             std::wstring key, val;
             if (splitKeyVal(content, key, val)) {
-                applyLineField(key, val);
+                applyLineField(key, val, indent);
             }
         }
     }

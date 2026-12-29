@@ -1717,7 +1717,7 @@
      g_compactHoverLayer = Border();
      g_compactHoverLayer.CornerRadius(background.CornerRadius());
      g_compactHoverLayer.IsHitTestVisible(false);
-@@ -24974,13 +25928,2958 @@
+@@ -24974,13 +25928,2972 @@
      if (g_fullscreenLocationHook) g_fullscreenWatchThread = thread;
  }
  
@@ -2276,6 +2276,7 @@
 +    bool inWords = false;
 +    bool hasWord = false;
 +    bool wordHasStart = false;
++    int wordsKeyIndent = -1;
 +    int wordIndent = -1;
 +    Word curWord;
 +
@@ -2299,6 +2300,7 @@
 +            hasLine = false;
 +            lineHasStart = false;
 +            inWords = false;
++            wordsKeyIndent = -1;
 +            wordIndent = -1;
 +        }
 +    };
@@ -2310,7 +2312,7 @@
 +        val = colon + 1 < body.size() ? body.substr(colon + 1) : std::wstring{};
 +        return !key.empty();
 +    };
-+    auto applyLineField = [&](std::wstring const& key, std::wstring const& val) {
++    auto applyLineField = [&](std::wstring const& key, std::wstring const& val, int fieldIndent) {
 +        if (key == L"text") {
 +            curLine.text = UnquoteYamlScalar(val);
 +        } else if (key == L"start_ms") {
@@ -2323,9 +2325,12 @@
 +            std::wstring tv = Trim(val);
 +            if (tv.empty()) {
 +                inWords = true;
++                wordsKeyIndent = fieldIndent;
 +                wordIndent = -1;
 +            } else {
 +                inWords = false;  // e.g. words: []
++                wordsKeyIndent = -1;
++                wordIndent = -1;
 +            }
 +        }
 +    };
@@ -2377,7 +2382,7 @@
 +            hasLine = true;
 +            std::wstring key, val;
 +            if (splitKeyVal(content.substr(2), key, val)) {
-+                applyLineField(key, val);
++                applyLineField(key, val, indent + 2);
 +            }
 +            continue;
 +        }
@@ -2385,7 +2390,8 @@
 +        if (!hasLine) continue;
 +
 +        if (inWords && indent > lineIndent) {
-+            if (isSeqItem && (wordIndent < 0 || indent == wordIndent)) {
++            if (isSeqItem && indent >= wordsKeyIndent &&
++                (wordIndent < 0 || indent == wordIndent)) {
 +                wordIndent = indent;
 +                flushWord();
 +                hasWord = true;
@@ -2393,19 +2399,27 @@
 +                if (splitKeyVal(content.substr(2), key, val)) {
 +                    applyWordField(key, val);
 +                }
-+            } else if (hasWord) {
++                continue;
++            }
++            if (!isSeqItem && hasWord && wordIndent >= 0 && indent > wordIndent) {
 +                std::wstring key, val;
 +                if (splitKeyVal(content, key, val)) {
 +                    applyWordField(key, val);
 +                }
++                continue;
 +            }
-+            continue;
++            // Indentation returned to the line's field level (e.g. start_ms/end_ms
++            // after `words:`): end `words:` and fall through to line-field parsing.
++            flushWord();
++            inWords = false;
++            wordsKeyIndent = -1;
++            wordIndent = -1;
 +        }
 +
 +        if (indent > lineIndent) {
 +            std::wstring key, val;
 +            if (splitKeyVal(content, key, val)) {
-+                applyLineField(key, val);
++                applyLineField(key, val, indent);
 +            }
 +        }
 +    }
@@ -4676,7 +4690,7 @@
          KillTimer(g_taskbarLayoutTimerWindow, kTaskbarLayoutMonitorTimerId);
          g_taskbarLayoutTimerWindow = nullptr;
      }
-@@ -25087,6 +28986,7 @@
+@@ -25087,6 +29000,7 @@
              GetTickCount64()-g_playerHandoffStarted > 700)
              FinishCloseExpandedPopup(g_expandedPopup);
          RefreshArtworkOrigins();
@@ -4684,7 +4698,7 @@
          RefreshIslandEnvironmentVisibility();
          RepairExpandedPopupStateIfHidden();
          auto playback = SnapshotMediaProgress();
-@@ -25112,6 +29012,23 @@
+@@ -25112,6 +29026,23 @@
          }
          g_taskbarWnd = hwnd;
  
@@ -4708,7 +4722,7 @@
          RefreshTaskbarEdge(hwnd);
          bool taskbarDirectionChanged = g_injectedTaskbarEdge != g_taskbarEdge;
          // The old tree can retain all its parents after Explorer replaces its island.
-@@ -25276,6 +29193,10 @@
+@@ -25276,6 +29207,10 @@
          return;
      }
      g_taskbarLayoutTimerWindow = hwnd;
@@ -4719,7 +4733,7 @@
      HWND foreground = GetForegroundWindow();
      if (!IsArtworkInputWindow(foreground)) g_lastArtworkForeground = foreground;
      if (g_settings.artworkWindowControl && !g_artworkMinimizeEvents)
-@@ -25357,9 +29278,15 @@
+@@ -25357,9 +29292,15 @@
          return bitmap;
      };
      std::wstring compactTitle = state.hasSession ? state.title : std::wstring(L"No media");
@@ -4738,7 +4752,7 @@
      uint64_t compactTextMediaHash = ThumbnailHash(visualThumbnailBytes);
      bool compactWasInitialized = g_compactTextInitialized;
      std::wstring compactOldTitle = g_compactLastTitle.empty() ? compactTitle : g_compactLastTitle;
-@@ -25375,7 +29302,22 @@
+@@ -25375,7 +29316,22 @@
          if (g_compactScroll) g_compactScroll->Restart();
      }
      if (g_compactArtistText) {
@@ -4762,7 +4776,7 @@
      }
  
      if (!g_compactTextInitialized) {
-@@ -25668,6 +29610,12 @@
+@@ -25668,6 +29624,12 @@
                          if (g_popupXamlArt) {
                              g_popupXamlArt.Source(nextArt);
                          }
@@ -4775,7 +4789,7 @@
                          if (g_popupXamlBackdropCover) {
                              g_popupXamlBackdropCover.Source(
                                  useBackdropCover ? nextBackdrop
-@@ -25746,6 +29694,7 @@
+@@ -25746,6 +29708,7 @@
      ClearDynamicTransportCompositionClip(g_playbackLamp);
      g_playbackLamp = nullptr;
      g_compactScroll.reset();
@@ -4783,7 +4797,7 @@
      g_popupScroll.reset();
      g_traySizeChanged.revoke();
      g_popupControls.clear();
-@@ -25819,6 +29768,7 @@
+@@ -25819,6 +29782,7 @@
      ClearDynamicTransportCompositionClip(g_playbackLamp);
      g_playbackLamp = nullptr;
      g_compactScroll.reset();
@@ -4791,7 +4805,7 @@
      g_popupScroll.reset();
      ResetArtworkWindowControl();
      g_islandControls.clear();
-@@ -25834,6 +29784,9 @@
+@@ -25834,6 +29798,9 @@
      try { ReleaseIslandAnchorSpace(); } catch (...) {}
      g_islandPlacementAnchor = nullptr;
      g_islandPlacementHost = nullptr;
@@ -4801,7 +4815,7 @@
      g_islandBasePositionValid = false;
  
      auto bestEffort = [](auto&& operation) noexcept {
-@@ -25900,9 +29853,12 @@
+@@ -25900,9 +29867,12 @@
          g_dynamicMainGlowRevealProgress = 0.0;
          g_dynamicMainGlowBreathPhase = 0.0;
          g_dynamicTransportLaunchPhase = false;
@@ -4814,7 +4828,7 @@
          g_compactTextHost = nullptr;
          g_compactOutgoingTitleText = nullptr;
          g_compactOutgoingArtistText = nullptr;
-@@ -25918,6 +29874,7 @@
+@@ -25918,6 +29888,7 @@
          g_dynamicTransportWashFade = nullptr;
          g_sideTrackBase = nullptr;
          g_compactProgress = nullptr;
@@ -4822,7 +4836,7 @@
          g_compactTextSliding = false;
          g_compactTextInitialized = false;
          g_compactLastTitle.clear();
-@@ -25991,9 +29948,12 @@
+@@ -25991,9 +29962,12 @@
      g_dynamicMainGlowRevealProgress = 0.0;
      g_dynamicMainGlowBreathPhase = 0.0;
      g_dynamicTransportLaunchPhase = false;
@@ -4835,7 +4849,7 @@
      g_compactTextHost = nullptr;
      g_compactOutgoingTitleText = nullptr;
      g_compactOutgoingArtistText = nullptr;
-@@ -26009,6 +29969,7 @@
+@@ -26009,6 +29983,7 @@
      g_dynamicTransportWashFade = nullptr;
      g_sideTrackBase = nullptr;
      g_compactProgress = nullptr;
@@ -4843,7 +4857,7 @@
      g_compactTextSliding = false;
      g_compactTextInitialized = false;
      g_compactLastTitle.clear();
-@@ -26054,7 +30015,11 @@
+@@ -26054,7 +30029,11 @@
  }
  
  bool InjectIslandGrid() {
@@ -4856,7 +4870,7 @@
      if (!hwnd) {
          Wh_Log(L"taskbar window not found");
          return false;
-@@ -26165,6 +30130,7 @@
+@@ -26165,6 +30144,7 @@
      g_popupXamlThemeShadowDepth = -1;
      g_popupXamlThemeShadowOpacity = -1;
      g_popupXamlThemeButtonStyle.clear();
@@ -4864,7 +4878,7 @@
      return visualOnlyChange;
  }
  
-@@ -26259,6 +30225,11 @@
+@@ -26259,6 +30239,11 @@
           &CTaskBand_ITaskListWndSite_vftable},
          {{L"public: virtual class std::shared_ptr<class TaskbarHost> __cdecl CTaskBand::GetTaskbarHost(void)const "},
           &CTaskBand_GetTaskbarHost_Original},
@@ -4876,7 +4890,7 @@
          {{L"public: int __cdecl TaskbarHost::FrameHeight(void)const "},
           &TaskbarHost_FrameHeight_Original},
          {{L"public: void __cdecl std::_Ref_count_base::_Decref(void)"},
-@@ -26294,6 +30265,8 @@
+@@ -26294,6 +30279,8 @@
          return;
      }
      g_modActive = true;
@@ -4885,7 +4899,7 @@
      g_taskbarWnd = FindCurrentProcessTaskbarWnd();
      if (g_taskbarWnd) {
          StartMediaThread();
-@@ -26313,6 +30286,8 @@
+@@ -26313,6 +30300,8 @@
      StopPopupOverlayWgcBorderlessAccessThread();
      ReleasePopupOverlayWgcDeviceResources();
      StopMediaThread();
